@@ -91,11 +91,34 @@ func toolBytesError() error {
 // and summary normalization. All tools are checked before any publication.
 // It performs no blob, SQL, provider or filesystem operation.
 func EncodeCompletionV1(runID domain.RunID, limits domain.ProductLimits, result ports.ExecutionResult, manifestID domain.ArtifactManifestID) (_ *PlanV1, err error) {
+	plan, err := encodeCompletionToolEventsV1(runID, limits, result.ToolEvents)
+	if err != nil {
+		return nil, err
+	}
+	success := false
+	defer func() {
+		if !success {
+			plan.Release()
+		}
+	}()
+	summary := NormalizedSummary(result.Summary)
+	payload, err := json.Marshal(assistantEnvelope{Schema: "sessionless.assistant-message.v1", Summary: summary, ArtifactManifestID: manifestID})
+	if err != nil {
+		return nil, err
+	}
+	plan.events = append(plan.events, EventV1{ID: domain.SessionEventID(stableID("evt", string(runID), "assistant")), Kind: domain.SessionEventAssistantMessage, Payload: payload, DisplayText: summary})
+	success = true
+	return plan, nil
+}
+
+// Both explicitly versioned completions use this original tool envelope and
+// identity program. It performs no assistant normalization or schema selection.
+func encodeCompletionToolEventsV1(runID domain.RunID, limits domain.ProductLimits, tools []ports.ExecutionToolEvent) (_ *PlanV1, err error) {
 	maxEvents, maxBytes := limits.EffectiveToolEventLimits()
-	if uint64(len(result.ToolEvents)) > uint64(maxEvents) {
+	if uint64(len(tools)) > uint64(maxEvents) {
 		return nil, domain.ValidationError{Field: "execution_result.tool_events", Reason: "exceeds the admitted event count limit"}
 	}
-	plan := &PlanV1{events: make([]EventV1, 0, len(result.ToolEvents)+1)}
+	plan := &PlanV1{events: make([]EventV1, 0, len(tools)+1)}
 	success := false
 	defer func() {
 		if !success {
@@ -103,7 +126,7 @@ func EncodeCompletionV1(runID domain.RunID, limits domain.ProductLimits, result 
 		}
 	}()
 	var rawBytes, encodedBytes uint64
-	for index, tool := range result.ToolEvents {
+	for index, tool := range tools {
 		if uint64(len(tool.Payload)) > maxBytes-rawBytes {
 			return nil, toolBytesError()
 		}
@@ -135,12 +158,6 @@ func EncodeCompletionV1(runID domain.RunID, limits domain.ProductLimits, result 
 		encodedBytes += uint64(len(payload))
 		plan.events = append(plan.events, event)
 	}
-	summary := NormalizedSummary(result.Summary)
-	payload, err := json.Marshal(assistantEnvelope{Schema: "sessionless.assistant-message.v1", Summary: summary, ArtifactManifestID: manifestID})
-	if err != nil {
-		return nil, err
-	}
-	plan.events = append(plan.events, EventV1{ID: domain.SessionEventID(stableID("evt", string(runID), "assistant")), Kind: domain.SessionEventAssistantMessage, Payload: payload, DisplayText: summary})
 	success = true
 	return plan, nil
 }

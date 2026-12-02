@@ -219,17 +219,22 @@ test-ordinary-ci-failure-source: prepare
 	go test -race -count=1 -timeout=15m -run='^TestLocal(Failure|Source)' $(GO_PACKAGE_PATTERNS)
 
 test-connected: prepare
-	go test -race -count=1 -timeout=15m -run='^TestLocalSession(Terminal|Worker)' $(GO_PACKAGE_PATTERNS)
-	go test -race -count=1 -timeout=15m -run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker)' $(GO_PACKAGE_PATTERNS)
+	go test -race -count=1 -timeout=15m -run='^TestLocalSessionTerminal' $(GO_PACKAGE_PATTERNS)
+	go test -race -count=1 -timeout=15m -run='^TestLocalSessionWorker' $(GO_PACKAGE_PATTERNS)
+	go test -race -count=1 -timeout=15m -run='^TestLocalSessionCredentialed' $(GO_PACKAGE_PATTERNS)
+	go test -race -count=1 -timeout=15m -run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker|Credentialed)' $(GO_PACKAGE_PATTERNS)
 	$(MAKE) test-mcp-offline
 	$(MAKE) test-search-offline
 
-# CI runs Terminal and the remainder here, and the complete Worker family in
-# go-runtime after offline MCP. CI SEARCH follows the go-local ordinary tail.
-.PHONY: test-connected-ci test-connected-worker-ci
+# CI gives Terminal its own job, retains Worker after MCP in go-runtime, and
+# runs Credentialed then the complement separately. SEARCH has its own job.
+.PHONY: test-connected-ci test-connected-worker-ci test-connected-remainder-ci
 test-connected-ci: prepare
 	go test -race -count=1 -timeout=15m -run='^TestLocalSessionTerminal' $(GO_PACKAGE_PATTERNS)
-	go test -race -count=1 -timeout=15m -run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker)' $(GO_PACKAGE_PATTERNS)
+
+test-connected-remainder-ci: prepare
+	go test -race -count=1 -timeout=15m -run='^TestLocalSessionCredentialed' $(GO_PACKAGE_PATTERNS)
+	go test -race -count=1 -timeout=15m -run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker|Credentialed)' $(GO_PACKAGE_PATTERNS)
 
 test-connected-worker-ci: prepare
 	go test -race -count=1 -timeout=15m -run='^TestLocalSessionWorker' $(GO_PACKAGE_PATTERNS)

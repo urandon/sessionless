@@ -179,25 +179,28 @@ while skipping `TestLocal(Session|Compaction)`. The two local selections are
 disjoint and together cover the original complete non-session local prefix,
 including future families through the remainder. This keeps the ordinary
 test names, examples, and fuzz seed corpora in the first execution, and gives
-each prefixed family exactly one execution. Connected work uses two sequential
-uncached executions: `-run='^TestLocalSession(Terminal|Worker)'`, then
-`-run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker)'`. The connected
-selections are disjoint and together cover the original complete
-`^TestLocalSession` prefix. All six executions retain the race detector,
+each prefixed family exactly one execution. Connected work uses four sequential
+uncached executions: complete `^TestLocalSessionTerminal`, complete
+`^TestLocalSessionWorker`, complete `^TestLocalSessionCredentialed`, then
+`-run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker|Credentialed)'`.
+The connected selections are disjoint and together cover the original complete
+`^TestLocalSession` prefix, including future families through the complement.
+All eight ordinary and normal connected executions retain the race detector,
 `-count=1`, and the existing 15-minute per-binary bound. They do not drop tests,
 subtests, examples or fuzz seed corpora or shorten scenarios. Every execution
 covers the same complete package patterns: matching names exist outside the
 state-store package too.
-The first connected execution groups the complete terminal and worker families;
-the second retains every other connected family, including future prefixes.
-This redistributes cumulative runtime without adding a test execution or
-increasing either the per-binary or CI-job timeout. A timeout stack naming a
-late worker subtest is not proof that subtest is stuck: isolate it and measure
-the complete proposed partitions before accepting the redistribution. The
+This adds two normal connected binary/package initializations compared with the
+previous two-command local contract. Its theoretical normal connected test
+allowances sum to sixty rather than thirty minutes per package, plus compilation
+and initialization; the previous aggregate ceiling is not preserved. No binary
+or CI-job timeout is increased. A timeout stack naming a late subtest is not
+proof that subtest is stuck: isolate it and measure the complete proposed
+partitions before accepting the redistribution. The
 source-policy test checks this disjoint union against both adversarial future
 names and the actual repository test-name corpus; only fresh full executions
 and exact-head CI establish the runtime budget.
-After the two normal connected partitions, `make test-connected` runs
+After the four normal connected partitions, `make test-connected` runs
 `make test-mcp-offline`: four sequential uncached race/shuffle executions for the
 explicitly tagged synthetic MCP transport fixture. The first selects the complete
 `^TestLocalSessionCredentialedMCPOfflineWebKnownServiceError` family; the second
@@ -227,11 +230,11 @@ Preserve this complement if changing the selector. Do not introduce a second
 unrelated filter, ignored failure, `-short`, wider timeout or hidden test skip
 to obtain a green result. Package initialization runs separately; cross-test
 process-state dependencies are not supported. Record fresh execution of all
-selections; both connected executions explicitly disable result caching. The CI job's overall
+selections; all connected executions explicitly disable result caching. Each CI job's overall
 30-minute budget is unchanged and still needs actual verification. See the Go
 command's [`-run`, `-skip` and `-timeout` contracts](https://pkg.go.dev/cmd/go#hdr-Testing_flags).
 
-GitHub CI has eleven required jobs. Its 30-minute Go verification job runs only
+GitHub CI has thirteen required jobs. Its 30-minute Go verification job runs only
 `make ci-core-base`: the same canonical ordered prerequisite list as `ci-core`,
 with only `test-ordinary` replaced by `test-ordinary-ci-base` in its original
 position before build and integration. The base runs the first three original
@@ -256,50 +259,63 @@ setup, compilation and initialization. Static selectors and added-together
 timings from old jobs are planning evidence only.
 Local/release `make test-ordinary` and `ci-core` retain the complete four-command
 ordinary contract. A parallel 30-minute `go-connected` job runs
-`make test-connected-ci`: complete Terminal and non-Terminal/non-Worker
-selections over the same full package patterns, without the additive MCP gate.
+`make test-connected-ci`: only the complete Terminal selection over the same
+full package patterns, without the additive MCP gate. A new parallel 30-minute
+`go-connected-remainder` job runs `make test-connected-remainder-ci`: first the
+complete Credentialed prefix, then the complete Session prefix excluding
+Terminal, Worker and Credentialed. Each keeps race/count1/full roots/15-minute
+binary bounds, with separate unconditional sequential recipe lines.
 The parallel 30-minute `go-runtime` job runs the unchanged complete
 `make test-mcp-offline` target, then the complete connected Worker family through
 `make test-connected-worker-ci`, then the complete ordinary Failure/Source family
 through `make test-ordinary-ci-failure-source`. Separate unconditional steps preserve
 stop-on-failure order. This job needs only checkout, the cold-cache guard and
 pinned Go; no Node/Web build, database environment, service or credential is added.
-The ordinary local tail and the two other connected selections remain in their
-own parallel jobs. CI thus
-uses three disjoint normal connected executions instead of the local two:
-Terminal, Worker, and the remaining complete Session prefix. Every test is
+The ordinary local tail and other connected selections remain in their own
+parallel jobs. CI and local/release now use the same four disjoint normal
+connected executions: Terminal, Worker, Credentialed and the remaining complete
+Session prefix. Every test is
 selected once, including future families; each invocation still covers the
 same complete package patterns with race detection, count1 and a 15-minute
-binary bound. There is one more binary/package initialization, not shared
-process state or test-order dependence. The source-policy test checks both
-local and CI unions against adversarial names and the actual corpus. All four
+binary bound. CI adds one normal connected binary/package initialization over
+its previous three-command partition, and its theoretical normal connected
+test allowances sum to sixty rather than forty-five minutes per package.
+Local/release adds two initializations over its previous two-command partition.
+There is no shared process state or test-order dependence. The source-policy
+test derives selectors from the actual recipes and checks local and CI unions
+and family membership against adversarial names and the recursive full-root
+corpus. All six
 Go verification jobs keep a 30-minute bound; the offline
 gate keeps its five-minute per-binary bound across all four sequential executions,
 race/shuffle/uncached flags and
 additive-only overlay guards. Moving these unchanged commands does not
-change test coverage or widen any job bound. Adding the eleventh job adds a
-separate runner/setup and another 30-minute job allowance; it does not preserve
-the previous aggregate workflow resource ceiling. The runtime group's theoretical test ceilings are twenty minutes for MCP plus
+change test coverage or widen any job bound. The two new jobs add two separate
+runners/setups and sixty minutes of theoretical job allowance; the previous
+eleven-job aggregate workflow resource ceiling is not preserved. The runtime group's theoretical test ceilings are twenty minutes for MCP plus
 fifteen minutes each for Worker and Failure/Source: fifty minutes, already
 exceeding the 30-minute job limit before compilation, package initialization
 and action setup. Those ceilings therefore do not prove fit.
-Actual complete execution and a new exact-head eleven-job CI run must establish
+Actual complete execution and a new exact-head thirteen-job CI run must establish
 that fit, including cold Go cache qualification when explicitly requested.
 The source-policy test requires exactly one CI
-MCP invocation and all three complete CI connected partitions; a failure in any job
+MCP invocation and all four complete CI connected partitions; a failure in any job
 still prevents all dependent native and image gates. Local/release
-`make test-connected` remains the two normal executions followed by MCP, with
-stop-on-failure ordering unchanged. The connected job needs no Web build:
+`make test-connected` uses four normal executions followed by unchanged MCP and
+SEARCH targets, with stop-on-failure ordering unchanged. The connected jobs need no Web build:
 the committed embed placeholder suffices for compilation. No Go job requires
 a cache hit. The existing YDB, isolated-security, local-stand and Terraform jobs
-join all four Go verification jobs, preserving every original predecessor.
+join all six Go verification jobs, preserving every original predecessor.
 Moving the unchanged Worker command does not increase a binary or job timeout.
-The `go-local` job runs `make test-search-offline` exactly once, after its
+The new parallel 30-minute `go-search` job runs the complete unchanged
+`make test-search-offline` target exactly once. `go-local` retains only its
 unchanged complete ordinary local-tail target. The dedicated `go-runtime` job
 retains its unchanged MCP, Worker and Failure/Source commands. This placement
 preserves every command and predecessor without increasing either job's
-thirty-minute bound. Local/release `make test-connected`
-appends that same target after its unchanged normal selections and MCP gate.
+thirty-minute bound. Both new Go-only jobs have only checkout, the identical
+cold-cache guard, pinned Go setup and their one unconditional Make invocation.
+They introduce no environment/service/permission/strategy/container overrides.
+Local/release `make test-connected` appends SEARCH after its four normal
+selections and unchanged MCP gate.
 The SEARCH target checks three fixed overlay destinations are absent, including
 dangling symlinks, checks formatting of the three explicitly search-tagged test-support
 sources, and builds the normal loopback/session/worker packages with no overlay
@@ -321,10 +337,15 @@ single five-minute ceiling, plus normal-build, two binary initializations and
 setup costs. This explicitly adds an initialization and resource allowance;
 it does not preserve the old aggregate resource ceiling or widen either binary
 limit. Package state is not shared across the executions.
-All eleven jobs, their existing prerequisites, cache controls and job timeouts
-remain unchanged. Actual complete target and exact-head eleven-job execution
-must demonstrate the expanded `go-local` job and unchanged `go-runtime` job each
-fit their existing thirty minutes, including action setup and compilation.
+All eleven original jobs, their original predecessors, cache controls and job
+timeouts are preserved; the new jobs are additional required predecessors for
+YDB, isolated security, local stand, Terraform and directly for images.
+Actual complete target and exact-head thirteen-job execution must demonstrate
+all six Go verification jobs fit their thirty minutes, including action setup
+and compilation. The previous run's late command timeout after Terminal, and
+SEARCH cancellation after a long ordinary local tail, show cumulative scheduling
+pressure, not a demonstrated leaf hang or flake. Splitting those schedules does
+not itself qualify the new jobs' actual runtime.
 The theoretical runtime and SEARCH ceilings do not prove fit. Historical
 job timings, estimated headroom and the sum of separate focused tests are
 planning evidence, not qualification. Controlled SEARCH transport/identity/SQL evidence
@@ -346,19 +367,20 @@ existing isolated YDB security job before that job starts YDB.
 That offline step removes the job's YDB connection and credential environment
 variables. Local and release `make ci` still require core, connected tests and
 both offline gates. Images retain all their original predecessors and also
-directly require `go-runtime`. `make ci-partition-test` checks exact local
+directly require all six Go verification jobs. `make ci-partition-test` checks exact local
 and CI complements, original core prerequisite order and its sole substitution,
 and the complete dependency graph.
 The 25-minute isolated-job bound is unchanged: actual exact-head CI must prove
-all four parallel 30-minute Go verification jobs and the checks/native gates fit
+all six parallel 30-minute Go verification jobs and the checks/native gates fit
 on a cold cache miss; the partition alone is not proof. No previous-head CI qualifies a
 changed graph.
 
 A reviewed push whose HEAD commit message starts with `ci(cold-go): ` requests
 explicit cold Go build/module-cache qualification. GitHub's `startsWith` is
 case-insensitive; a quoted prefix later in a PR/merge-message body does not
-trigger it. All seven host-Go jobs (`verify`, `go-local`, `go-connected`,
-`go-runtime`, `ydb`, `ydb-security-isolated`, `local-stand`) disable setup-go cache restore and
+trigger it. All nine host-Go jobs (`verify`, `go-local`, `go-connected`,
+`go-connected-remainder`, `go-search`, `go-runtime`, `ydb`,
+`ydb-security-isolated`, `local-stand`) disable setup-go cache restore and
 post-save for that intent. Immediately after checkout, before setup-go or any
 other Go/repository command, each job proves its configured repository
 `GOCACHE` and `GOMODCACHE` paths are
@@ -372,7 +394,7 @@ message retain default caching.
 This controls only these host Go caches, not toolchain, npm, Docker or runner
 coldness, test selection, permissions or provider-publication authority. A new
 intent-bearing source HEAD still requires independent review and a complete
-successful eleven-job run with actual timings; static policy tests and prior warm
+successful thirteen-job run with actual timings; static policy tests and prior warm
 runs are not cold-cache evidence.
 The complete `cache` and `if` expressions are quoted YAML scalars because the
 intent prefix contains colon-space. Exact source-policy tests reject unquoted

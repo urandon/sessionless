@@ -35,6 +35,11 @@ import (
 // Each actual invocation keeps the existing 30-second bound.
 func TestLocalSessionWebSearchOfflineCitationsCrossOwnerSelectedSourceID(t *testing.T) {
 	b := runOwnerCitation(t, ydbstore.LocalSearchFixtureOwnerOther, crossRunCitationCurrent, "")
+	configuration, configErr := b.seed.Source.Configuration() // original Source returns an independent clone
+	lifetime, lifeErr := b.seed.Source.ExecutionLifetime()
+	if configErr != nil || lifeErr != nil || lifetime == nil || lifetime.Err() != nil {
+		t.Fatal("B must retain its healthy original borrowed Source before A", configErr, lifeErr)
+	}
 	foreign := b.message.Citations.Sources[0]
 	for _, scenario := range []struct {
 		name      string
@@ -44,6 +49,7 @@ func TestLocalSessionWebSearchOfflineCitationsCrossOwnerSelectedSourceID(t *test
 		{"foreign_owner_source_rejected", crossRunCitationForeign},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
+			assertOwnerCitationSource(t, b, configuration, lifetime)
 			selected := ""
 			if scenario.selection == crossRunCitationForeign {
 				selected = foreign.SourceID
@@ -52,7 +58,7 @@ func TestLocalSessionWebSearchOfflineCitationsCrossOwnerSelectedSourceID(t *test
 			if a.seed.Tenant != b.seed.Tenant || a.seed.Owner == b.seed.Owner || a.seed.Session == b.seed.Session || a.scope.OwnerUserID != a.seed.Owner || b.scope.OwnerUserID != b.seed.Owner || a.scope == b.scope || a.current.SourceID == foreign.SourceID || a.current.URL != foreign.URL || a.seed.Source == b.seed.Source || a.seed.Store == b.seed.Store || a.runtime == b.runtime || a.blobs == b.blobs || a.model == b.model || a.search == b.search || a.auth == b.auth {
 				t.Fatal("matched controls require independent genuine owners and Sessions, same tenant/URL and distinct scoped source IDs")
 			}
-			assertOwnerCitationPreserved(t, b)
+			assertOwnerCitationPreserved(t, b, configuration, lifetime)
 		})
 	}
 }
@@ -438,10 +444,20 @@ func ownerCitationPublic(t *testing.T, ctx context.Context, r *ownerCitationRun)
 	return bytes.Clone(history.Body.Bytes())
 }
 
-func assertOwnerCitationPreserved(t *testing.T, b *ownerCitationRun) {
+func assertOwnerCitationSource(t *testing.T, b *ownerCitationRun, configuration domain.ConfiguredInferenceProfileV1, lifetime context.Context) {
+	t.Helper()
+	current, configErr := b.seed.Source.Configuration()
+	currentLifetime, lifeErr := b.seed.Source.ExecutionLifetime()
+	if configErr != nil || lifeErr != nil || lifetime.Err() != nil || currentLifetime == nil || currentLifetime != lifetime || currentLifetime.Err() != nil || !reflect.DeepEqual(current, configuration) {
+		t.Fatal("A or preservation read changed B's original Source configuration/lifetime", configErr, lifeErr)
+	}
+}
+
+func assertOwnerCitationPreserved(t *testing.T, b *ownerCitationRun, configuration domain.ConfiguredInferenceProfileV1, lifetime context.Context) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	assertOwnerCitationSource(t, b, configuration, lifetime)
 	public := ownerCitationPublic(t, ctx, b) // B's own auth/Store only; never A's reader
 	defer clear(public)
 	b.blobs.mu.Lock()
@@ -453,6 +469,7 @@ func assertOwnerCitationPreserved(t *testing.T, b *ownerCitationRun) {
 	if heads, audits := b.seed.FundingCounts(); heads != 4 || audits != 4 {
 		t.Fatal("A republished B funding")
 	}
+	assertOwnerCitationSource(t, b, configuration, lifetime)
 }
 
 type ownerCitationModel struct {

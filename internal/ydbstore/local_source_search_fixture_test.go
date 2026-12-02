@@ -33,8 +33,25 @@ type LocalSearchSourceFixture struct {
 	installation  *originalLocalRecoveryFixture
 }
 
+// LocalSearchFixtureOwner selects actor DATA before private Source intake. It
+// never supplies a Run, Attempt, grant, receipt or effect authority.
+type LocalSearchFixtureOwner uint8
+
+const (
+	LocalSearchFixtureOwnerOriginal LocalSearchFixtureOwner = iota + 1
+	LocalSearchFixtureOwnerOther
+)
+
 func NewLocalSearchSourceFixture(t *testing.T, modelBaseURL string, grantExpiry time.Time, instructionVersion string) *LocalSearchSourceFixture {
 	t.Helper()
+	return newLocalSearchSourceFixture(t, modelBaseURL, grantExpiry, instructionVersion, LocalSearchFixtureOwnerOriginal)
+}
+
+func newLocalSearchSourceFixture(t *testing.T, modelBaseURL string, grantExpiry time.Time, instructionVersion string, owner LocalSearchFixtureOwner) *LocalSearchSourceFixture {
+	t.Helper()
+	if owner != LocalSearchFixtureOwnerOriginal && owner != LocalSearchFixtureOwnerOther {
+		t.Fatal("explicit known pre-intake SEARCH fixture owner required")
+	}
 	root, _, m := localOperatorFiles(t)
 	executable, err := os.Executable()
 	if err != nil {
@@ -53,6 +70,18 @@ func NewLocalSearchSourceFixture(t *testing.T, modelBaseURL string, grantExpiry 
 		t.Fatal(err)
 	}
 	c, p := &m.Configuration, &m.Profile
+	if owner == LocalSearchFixtureOwnerOther {
+		// Same tenant, independently owned installation. Rebuild the existing
+		// owner-scoped documents below before validation/publication; never edit
+		// an accepted profile or invent a serving grant/Parent.
+		other := domain.UserID("owner-search-other")
+		c.OwnerUserID, c.Resource.OwnerUserID = other, other
+		p.Locator.OwnerUserID, p.Resource.OwnerUserID, p.BillingOwnerUserID = other, other, other
+		for _, cost := range []*domain.ExternalServiceCostCeilingV1{p.CostCeiling.MCPToolCost, p.CostCeiling.WebSearchCost} {
+			cost.OwnerUserID, cost.BillingOwnerUserID = other, other
+		}
+		m.InvoiceTerms.OwnerUserID = other
+	}
 	c.BaseURL, m.InvoiceTerms.BaseURL = modelBaseURL, modelBaseURL
 	c.WorkerExecutableDigest, c.LocalHostIdentityDigest, c.LocalNetworkNamespaceIdentityDigest = identity.WorkerExecutableDigest, identity.LocalHostIdentityDigest, identity.LocalNetworkNamespaceIdentityDigest
 	p.Substrate.OuterHarnessArtifactDigest, p.Substrate.LocalHostIdentityDigest, p.Substrate.LocalNetworkNamespaceIdentityDigest = identity.WorkerExecutableDigest, identity.LocalHostIdentityDigest, identity.LocalNetworkNamespaceIdentityDigest

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gitcode.com/urandon/sessionless/internal/canonicaloutput"
+	"gitcode.com/urandon/sessionless/internal/compactioncontext"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/ports"
 	"gitcode.com/urandon/sessionless/internal/providerloopsession"
@@ -272,7 +273,7 @@ func newWebManagerAuth(tenant domain.TenantID, user domain.UserID) *webManagerAu
 
 func TestLocalSessionCredentialedMCPOfflineWebCanonicalManager(t *testing.T) {
 	model := newOfflineModelChainPeer(t)
-	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint())
+	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint(), compactioncontext.InstructionVersionV1)
 	profile, e := seed.Source.Configuration()
 	if e != nil {
 		t.Fatal(e)
@@ -574,7 +575,7 @@ func runModelAfterMCPFailureWeb(t *testing.T, next bool, fault string) {
 		wantCalls = 3
 	}
 	model := newOfflineModelChainPeer(t, wantCalls)
-	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint())
+	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint(), compactioncontext.InstructionVersionV1)
 	profile, err := seed.Source.Configuration()
 	if err != nil {
 		t.Fatal(err)
@@ -778,7 +779,7 @@ func runKnownServiceErrorWeb(t *testing.T, next bool, commitFault ...string) {
 		want = 2
 	}
 	model := newOfflineModelChainPeer(t, want)
-	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint())
+	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint(), compactioncontext.InstructionVersionV1)
 	profile, err := seed.Source.Configuration()
 	if err != nil {
 		t.Fatal(err)

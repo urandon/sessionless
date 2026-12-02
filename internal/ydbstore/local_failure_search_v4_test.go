@@ -33,6 +33,14 @@ type failureSearchV4Fixture struct {
 
 func failureSearchV4Data(t *testing.T, stop string, outcome domain.AttemptOperationOutcomeV1, tailUsage ...domain.AttemptOperationUsageV1) *failureSearchV4Fixture {
 	t.Helper()
+	return failureSearchV4DataWithInstruction(t, "", "", stop, outcome, tailUsage...)
+}
+
+// Success DATA callers select a real compiled instruction BEFORE deriving the
+// profile/source/parent/operation chain. Existing failure fixtures retain their
+// original synthetic policy bytes and never claim they ran that instruction.
+func failureSearchV4DataWithInstruction(t *testing.T, instruction, bundle string, stop string, outcome domain.AttemptOperationOutcomeV1, tailUsage ...domain.AttemptOperationUsageV1) *failureSearchV4Fixture {
+	t.Helper()
 	if len(tailUsage) > 1 {
 		t.Fatal("at most one actual MODEL tail usage projection")
 	}
@@ -40,6 +48,12 @@ func failureSearchV4Data(t *testing.T, stop string, outcome domain.AttemptOperat
 	r := newOwnedReaderFixtureAt(t, at, "-failure-v4")
 	g := syntheticLocalInstallationGrant(t, r.profile)
 	p, config := g.Profile.Clone(), g.LocalInstallation.Profile.Clone()
+	if (instruction == "") != (bundle == "") {
+		t.Fatal("complete pre-seal instruction/bundle DATA required")
+	}
+	if instruction != "" {
+		p.InstructionVersion, p.CompactionPolicyDigest = instruction, bundle
+	}
 	total := *p.CostCeiling.MaxTotalAmountMicrounits - *p.CostCeiling.WebSearchCost.MaxAmountMicrounits + 20000
 	search := uint64(20000)
 	p.CostCeiling.MaxTotalAmountMicrounits, p.CostCeiling.WebSearchCost.MaxAmountMicrounits = &total, &search

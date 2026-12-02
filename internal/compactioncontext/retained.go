@@ -218,6 +218,10 @@ func (p *GenerationV1) buildRetained(e RetainedEvidenceV1, version uint32) (*Ret
 	}
 	pd, _ := p.profile.Digest()
 	policyDigest, _ := p.policy.Digest()
+	_, bundle, instructionErr := instructionBundleV1(p.policy)
+	if instructionErr != nil {
+		return nil, instructionErr
+	}
 	rd, re := e.Reservation.Digest()
 	od, oe := e.Observation.Digest()
 	if re != nil || oe != nil {
@@ -231,7 +235,7 @@ func (p *GenerationV1) buildRetained(e RetainedEvidenceV1, version uint32) (*Ret
 	core := retainedCoreV1{Version: version, Scope: e.Reservation.Operation.Scope, Generation: p.generation, OperationSequence: e.Reservation.Operation.Sequence,
 		ReservationDigest: rd, ObservationDigest: od, NormalizedResponseDigest: e.Observation.ResponseDigest, SourceViewDigest: p.source,
 		CanonicalDigest: p.canonicalDigest, FirstCanonicalSequence: first, ThroughCanonicalSequence: through, ThroughCanonicalEventID: eventID,
-		ProfileDigest: pd, PolicyDigest: string(policyDigest), BundleDigest: CompactionPolicyDigestV1(), CompatibilityDigest: p.compatibility,
+		ProfileDigest: pd, PolicyDigest: string(policyDigest), BundleDigest: bundle, CompatibilityDigest: p.compatibility,
 		CalibrationDigest: p.profile.CalibrationDigest, GenerationRequestDigest: p.frozen.Digest(), NextRequestDigest: next.Digest(), CutDigest: retainedDigest(cutBody), SummaryDigest: retainedDigest(e.Summary), SummaryTokenUpperBound: e.SummaryTokenUpperBound}
 	summary := retainedSummaryV1{Schema: "sessionless.retained-compaction-summary.v1", Core: core, Summary: bytes.Clone(e.Summary)}
 	if version == 2 {
@@ -326,7 +330,9 @@ func DecodeSealedRetainedV1(profileDigest string, policy domain.AgentLoopPolicyV
 }
 
 func decodeRetainedV1(profile *domain.ConfiguredInferenceProfileV1, pd string, policy domain.AgentLoopPolicyV1, plan domain.DerivedContextPlanV1, summaryArtifact, manifest []byte, parent *RetainedV1, version uint32) (*RetainedV1, error) {
+	_, bundle, instructionErr := instructionBundleV1(policy)
 	if policy.Validate() != nil || plan.Validate() != nil ||
+		instructionErr != nil ||
 		(version != 1 && version != 2) || (version == 1 && parent != nil && parent.manifest.Core.Version != 1) ||
 		len(summaryArtifact) > MaxRetainedSummaryBytesV1 || len(manifest) > MaxRetainedManifestBytesV1 ||
 		!retainedBodyMatches(plan.Summary, summaryArtifact) || !retainedBodyMatches(plan.Manifest, manifest) {
@@ -353,7 +359,7 @@ func decodeRetainedV1(profile *domain.ConfiguredInferenceProfileV1, pd string, p
 		re != nil || oe != nil || rd != c.ReservationDigest || od != c.ObservationDigest || r.Validate() != nil || o.ValidateForReservation(r) != nil ||
 		op.Scope != c.Scope || op.Sequence != c.OperationSequence || op.Kind != domain.AttemptOperationCompactionV1 || o.Outcome != domain.AttemptOperationCompletedV1 || o.Reason != domain.AttemptOperationReasonNoneV1 || o.Usage.ExceedsReservation(op.Debit) ||
 		o.ResponseDigest != c.NormalizedResponseDigest || op.Scope.AgentLoopPolicyDigest != policyDigest || op.Scope.TenantID != policy.TenantID || op.Scope.OwnerUserID != policy.OwnerUserID || op.Scope.RunID != policy.RunID || op.Scope.AttemptID != policy.AttemptID ||
-		c.ProfileDigest != pd || c.PolicyDigest != string(policyDigest) || (profile != nil && !retainedPolicyMatches(*profile, policy)) || c.BundleDigest != CompactionPolicyDigestV1() || policy.InstructionVersion != InstructionVersionV1 || policy.CompactionPolicyDigest != c.BundleDigest ||
+		c.ProfileDigest != pd || c.PolicyDigest != string(policyDigest) || (profile != nil && !retainedPolicyMatches(*profile, policy)) || c.BundleDigest != bundle || policy.CompactionPolicyDigest != c.BundleDigest ||
 		c.CompatibilityDigest != sourceKey("compatibility", pd, c.BundleDigest) || !retainedValidDigest(c.CalibrationDigest) || (profile != nil && c.CalibrationDigest != profile.CalibrationDigest) || c.SummaryDigest != retainedDigest(s.Summary) ||
 		!retainedValidDigest(c.SourceViewDigest) || !retainedValidDigest(c.CanonicalDigest) || !retainedValidDigest(c.NormalizedResponseDigest) ||
 		len(s.Summary) == 0 || uint64(len(s.Summary)) > min(uint64(configuredinference.MaxCompactionSummaryBytesV1), op.SummaryBytes, policy.Limits.MaxSummaryBytes) ||

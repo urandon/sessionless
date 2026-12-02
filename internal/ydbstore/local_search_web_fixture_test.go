@@ -413,9 +413,9 @@ func (s *LocalSearchWebSeed) Empty() bool {
 	return len(f.install.sql.fundingHeads) == 0 && len(f.install.sql.fundingAudits) == 0 && len(f.rows["runs"]) == 0 && len(f.rows["attempts"]) == 0 && len(f.rows["dispatch_outbox"]) == 0 && len(f.rows["worker_jobs"]) == 0 && len(f.rows["leases"]) == 0 && f.effects == nil && f.consentRecord == ""
 }
 
-func NewLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time) *LocalSearchWebSeed {
+func NewLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string) *LocalSearchWebSeed {
 	t.Helper()
-	installation := NewLocalSearchSourceFixture(t, endpoint, grantExpiry)
+	installation := NewLocalSearchSourceFixture(t, endpoint, grantExpiry, instructionVersion)
 	original, p := installation.installation, installation.Receipt.Profile
 	at := original.sql.at
 	scope := domain.AttemptExecutionSourceScopeV1{TenantID: p.Locator.TenantID, OwnerUserID: p.Locator.OwnerUserID, SessionID: "session-web-search"}

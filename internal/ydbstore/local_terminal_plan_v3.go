@@ -19,7 +19,7 @@ import (
 // This correspondence program consumes only authenticated original material
 // at its mounted callers. A nil profile is sealed historical DATA, never a
 // reconstructed MODEL request or current tool/consent authority.
-func buildLocalCanonicalPlanV3(run domain.Run, limits domain.ProductLimits, profileDigest string, profile *domain.ConfiguredInferenceProfileV1, source domain.AttemptExecutionSourceV1, ops []LocalCompactionOperationV1, consents []domain.WebSearchConsentStateV1, catalogs []compactioncontext.ModelCatalogV3, manifest domain.ArtifactManifestID) (*canonicaloutput.PlanV1, error) {
+func buildLocalCanonicalPlanV3(run domain.Run, limits domain.ProductLimits, policy domain.AgentLoopPolicyV1, profileDigest string, profile *domain.ConfiguredInferenceProfileV1, source domain.AttemptExecutionSourceV1, ops []LocalCompactionOperationV1, consents []domain.WebSearchConsentStateV1, catalogs []compactioncontext.ModelCatalogV3, manifest domain.ArtifactManifestID) (*canonicaloutput.PlanV1, error) {
 	deny := func() (*canonicaloutput.PlanV1, error) { return nil, domain.ErrMembershipDenied }
 	if len(ops) < 3 || len(ops) > 12 || source.Validate() != nil || len(source.Spending) != 4 || source.Scope.RunID != run.ID || source.Scope.TenantID != run.TenantID || source.Scope.SessionID != run.SessionID || domain.ValidateSHA256Digest("terminal.profile", profileDigest) != nil {
 		return deny()
@@ -149,7 +149,7 @@ func buildLocalCanonicalPlanV3(run domain.Run, limits domain.ProductLimits, prof
 	if pending != nil || searches == 0 || searches != len(consents) {
 		return deny()
 	}
-	return canonicaloutput.EncodeCompletionV1(run.ID, limits, result, manifest)
+	return encodeLocalInstructionCompletion(run, limits, policy, ops, result, manifest)
 }
 
 func localTerminalMaterialBytesV3(body []byte, size uint64, digest string) bool {

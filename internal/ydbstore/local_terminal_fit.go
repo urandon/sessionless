@@ -83,7 +83,7 @@ func localTerminalDerivedUpper(run domain.Run, op domain.AttemptOperationV1) (*d
 // scalar length, never allocated fake output. Final display uses exactly the
 // same json.Marshal string escaping as configuredinference's normalized codec,
 // so its encoded string cannot exceed the containing normalized body's bytes.
-func localTerminalProspectiveBytes(run domain.Run, profile string, ops []LocalCompactionOperationV1, op domain.AttemptOperationV1, followResultBytes, cap uint64) (uint64, error) {
+func localTerminalProspectiveBytes(run domain.Run, policy domain.AgentLoopPolicyV1, profile string, ops []LocalCompactionOperationV1, op domain.AttemptOperationV1, followResultBytes, cap uint64) (uint64, error) {
 	needsSuccessor := op.Kind == domain.AttemptOperationCompactionV1 || op.Kind == domain.AttemptOperationMCPToolV1
 	if len(ops) >= 12 || (needsSuccessor && len(ops) >= 11) || op.Sequence != uint64(len(ops)+1) || (op.Kind != domain.AttemptOperationModelV1 && op.Kind != domain.AttemptOperationCompactionV1 && op.Kind != domain.AttemptOperationMCPToolV1) {
 		return 0, domain.ErrMembershipDenied
@@ -115,7 +115,7 @@ func localTerminalProspectiveBytes(run domain.Run, profile string, ops []LocalCo
 		return 0, err
 	}
 	manifest := domain.ArtifactManifest{ID: canonicaloutput.ManifestIDV1(run.ID), TenantID: run.TenantID, RunID: run.ID, CreatedAt: localTerminalSizeTime}
-	encoded, err := canonicaloutput.EncodeCompletionV1(run.ID, domain.ProductLimits{}, ports.ExecutionResult{Summary: "x"}, manifest.ID)
+	encoded, extra, err := localProspectiveInstructionCompletion(run, domain.ProductLimits{}, policy, op.Scope, nil, n, false)
 	if err != nil {
 		return 0, domain.ErrMembershipDenied
 	}
@@ -123,7 +123,7 @@ func localTerminalProspectiveBytes(run domain.Run, profile string, ops []LocalCo
 	e := encoded.Events()[0]
 	// Actual assistant payload = exact envelope syntax + escaped summary. The
 	// one-byte "x" string occupies three bytes in the original envelope.
-	payloadSize := uint64(len(e.Payload)) - 3 + n
+	payloadSize := uint64(len(e.Payload)) + extra
 	draft, err := canonicaloutput.PlanEventDraftV1(run, e.ID, e.Kind, e.Payload, run.CreatedAt)
 	if err != nil {
 		return 0, domain.ErrMembershipDenied
@@ -245,6 +245,13 @@ func (entry *LocalInvocationEntryV1) terminalFitSourceLocked(ctx context.Context
 	if err := entry.knownFailureFitLocked(ctx, source, op); err != nil {
 		return err
 	}
+	followCopies := uint64(0)
+	if op.Kind == domain.AttemptOperationCompactionV1 || op.Kind == domain.AttemptOperationMCPToolV1 {
+		followCopies = entry.owner.configuration.Limits.ResponseBytes
+	}
+	if err := entry.chargeProspectiveCitationCopies(ctx, q, source.state.operations, op, followCopies); err != nil {
+		return err
+	}
 	if localTerminalNeedsV2(source.state.operations, op) {
 		// The V2 counter decodes the original bodies again to derive exact
 		// canonical pairs. Charge that additional bounded materialization to
@@ -259,9 +266,9 @@ func (entry *LocalInvocationEntryV1) terminalFitSourceLocked(ctx context.Context
 				return err
 			}
 		}
-		_, err = localTerminalProspectiveBytesV2(source.state.snapshot.Job.Run, source.state.snapshot.Job.Job.Limits, pd, entry.owner.configuration, entry.source, source.state.operations, op, entry.owner.configuration.Limits.ResponseBytes, entry.terminalOutputs.CapsuleLimit())
+		_, err = localTerminalProspectiveBytesV2(source.state.snapshot.Job.Run, source.state.snapshot.Job.Job.Limits, entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, entry.owner.configuration, entry.source, source.state.operations, op, entry.owner.configuration.Limits.ResponseBytes, entry.terminalOutputs.CapsuleLimit())
 	} else {
-		_, err = localTerminalProspectiveBytes(source.state.snapshot.Job.Run, pd, source.state.operations, op, entry.owner.configuration.Limits.ResponseBytes, entry.terminalOutputs.CapsuleLimit())
+		_, err = localTerminalProspectiveBytes(source.state.snapshot.Job.Run, entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, source.state.operations, op, entry.owner.configuration.Limits.ResponseBytes, entry.terminalOutputs.CapsuleLimit())
 	}
 	return err
 }
@@ -460,7 +467,10 @@ func (entry *LocalInvocationEntryV1) checkFirstModelTerminalFitTx(ctx context.Co
 	if chargeLocalTerminalFit(ctx, q, entry.terminalOutputs.CapsuleLimit()+ownedAuthorityHeadBytes) != nil {
 		return domain.ErrMembershipDenied
 	}
-	_, err = localTerminalProspectiveBytes(job.Run, pd, nil, op, 0, entry.terminalOutputs.CapsuleLimit())
+	_, err = localTerminalProspectiveBytes(job.Run, entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 0, entry.terminalOutputs.CapsuleLimit())
+	if err == nil {
+		err = entry.chargeProspectiveCitationCopies(ctx, q, nil, op, 0)
+	}
 	return err
 }
 

@@ -263,6 +263,9 @@ func verifyRetainedDeletionBodiesWithWriter(ctx context.Context, reader SessionD
 	if chargeOwnedAuthorityBody(ctx, uint64(len(body))) != nil {
 		return deny()
 	}
+	if chargeLocalCitationResolution(ctx, snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy, min(uint64(len(body)), uint64(384<<10))) != nil {
+		return deny()
+	}
 	if terminalCapsuleSchema(body) == "sessionless.terminal-custody.v2" {
 		return verifyRetainedDeletionBodiesV2(ctx, reader, snapshot, ownership, previous, writer, body)
 	}

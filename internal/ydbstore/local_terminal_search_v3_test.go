@@ -38,7 +38,7 @@ type terminalSearchV3Data struct {
 
 func terminalSearchV3Fixture(t *testing.T) terminalSearchV3Data {
 	t.Helper()
-	f := failureSearchV4Data(t, domain.ModelAfterSearchFailureV4, domain.AttemptOperationAcceptedOutcomeUnknownV1)
+	f := failureSearchV4DataWithInstruction(t, compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1(), domain.ModelAfterSearchFailureV4, domain.AttemptOperationAcceptedOutcomeUnknownV1)
 	parent, source := f.history.Parent, f.history.Admission.Source
 	at := source.IssuedAt
 	r := newOwnedReaderFixtureAt(t, at, "-failure-v4")
@@ -93,7 +93,7 @@ func terminalSearchV3Fixture(t *testing.T) terminalSearchV3Data {
 	run := f.history.Run.Clone()
 	run.Status, run.TerminalFailure, run.TerminalCustody = domain.RunSucceeded, nil, nil
 	manifest := domain.ArtifactManifest{ID: canonicaloutput.ManifestIDV1(run.ID), TenantID: run.TenantID, RunID: run.ID, CreatedAt: run.UpdatedAt}
-	plan, err := buildLocalCanonicalPlanV3(run, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: domain.MaxTerminalCapsuleBytesV1}, f.capsule.ProfileDigest, nil, source, operations, f.capsule.Consents, catalogs, manifest.ID)
+	plan, err := buildLocalCanonicalPlanV3(run, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: domain.MaxTerminalCapsuleBytesV1}, parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), f.capsule.ProfileDigest, nil, source, operations, f.capsule.Consents, catalogs, manifest.ID)
 	if err != nil {
 		t.Fatal("actual closed success canonical codec", err)
 	}
@@ -397,7 +397,7 @@ func TestLocalTerminalSearchV3ActualMaterializationDispatchAndRawCustody(t *test
 // proxy/reconciliation row before the V3 capsule/body/parent/seal consumer runs.
 func terminalSearchV3DeletionData(t *testing.T, value terminalSearchV3Data) *failureSearchSQL {
 	t.Helper()
-	base := failureSearchV4Data(t, domain.ModelAfterSearchFailureV4, domain.AttemptOperationAcceptedOutcomeUnknownV1)
+	base := failureSearchV4DataWithInstruction(t, compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1(), domain.ModelAfterSearchFailureV4, domain.AttemptOperationAcceptedOutcomeUnknownV1)
 	if !reflect.DeepEqual(base.history.Parent, value.snapshot.Parent) || !reflect.DeepEqual(base.history.Admission, value.snapshot.Admission) {
 		t.Fatal("success deletion DATA must retain the exact common original scope")
 	}
@@ -499,7 +499,7 @@ func TestLocalTerminalSearchV3MountedFullDeletionData(t *testing.T) {
 func TestLocalTerminalSearchV3ProspectiveUsesActualCapsuleEncoder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		value := terminalSearchV3Fixture(t)
-		base := failureSearchV4Data(t, domain.ModelAfterSearchFailureV4, domain.AttemptOperationAcceptedOutcomeUnknownV1)
+		base := failureSearchV4DataWithInstruction(t, compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1(), domain.ModelAfterSearchFailureV4, domain.AttemptOperationAcceptedOutcomeUnknownV1)
 		source := value.snapshot.Admission.Source
 		if !reflect.DeepEqual(source, base.history.Admission.Source) {
 			t.Fatal("prospective DATA fixture original scope mismatch")
@@ -526,15 +526,15 @@ func TestLocalTerminalSearchV3ProspectiveUsesActualCapsuleEncoder(t *testing.T) 
 		}
 		for _, index := range []int{1, 2} {
 			future := ops[index].Reservation.Operation
-			n, err := localTerminalProspectiveBytesV3(value.snapshot.Run, product, configuration, source, ops[:index], future, value.capsule.Consents, configuration.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1)
+			n, err := localTerminalProspectiveBytesV3(value.snapshot.Run, product, value.snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), configuration, source, ops[:index], future, value.capsule.Consents, configuration.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1)
 			if err != nil || n < uint64(len(value.body)) {
 				t.Fatalf("same V3 encoder future=%s upper=%d actual=%d err=%v", future.Kind, n, len(value.body), err)
 			}
-			if _, err := localTerminalProspectiveBytesV3(value.snapshot.Run, product, configuration, source, ops[:index], future, value.capsule.Consents, configuration.Limits.ResponseBytes, n-1); !errors.Is(err, ErrTerminalCapacity) {
+			if _, err := localTerminalProspectiveBytesV3(value.snapshot.Run, product, value.snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), configuration, source, ops[:index], future, value.capsule.Consents, configuration.Limits.ResponseBytes, n-1); !errors.Is(err, ErrTerminalCapacity) {
 				t.Fatalf("first-over V3 capsule capacity=%d err=%v", n-1, err)
 			}
 		}
-		if _, err := localTerminalProspectiveBytesV2(value.snapshot.Run, product, value.capsule.ProfileDigest, configuration, source, ops[:1], ops[1].Reservation.Operation, configuration.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1); err == nil {
+		if _, err := localTerminalProspectiveBytesV2(value.snapshot.Run, product, value.snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), value.capsule.ProfileDigest, configuration, source, ops[:1], ops[1].Reservation.Operation, configuration.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1); err == nil {
 			t.Fatal("explicit SEARCH silently widened old V2 counter")
 		}
 	})

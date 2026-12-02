@@ -57,7 +57,7 @@ func localTerminalAccountingUpperV3(source domain.AttemptExecutionSourceV1, scop
 // The actual input bodies are independently authenticated by the original
 // source before this pure codec is called. A hypothetical future result is a
 // scalar byte bound, not a normalized result or a completed-operation witness.
-func localTerminalProspectiveBytesV2(run domain.Run, product domain.ProductLimits, profile string, configuration domain.ConfiguredInferenceProfileV1, source domain.AttemptExecutionSourceV1, ops []LocalCompactionOperationV1, op domain.AttemptOperationV1, followResultBytes, cap uint64) (uint64, error) {
+func localTerminalProspectiveBytesV2(run domain.Run, product domain.ProductLimits, policy domain.AgentLoopPolicyV1, profile string, configuration domain.ConfiguredInferenceProfileV1, source domain.AttemptExecutionSourceV1, ops []LocalCompactionOperationV1, op domain.AttemptOperationV1, followResultBytes, cap uint64) (uint64, error) {
 	needsSuccessor := op.Kind == domain.AttemptOperationCompactionV1 || op.Kind == domain.AttemptOperationMCPToolV1
 	if len(ops) >= 12 || (needsSuccessor && len(ops) >= 11) || op.Sequence != uint64(len(ops)+1) || !localTerminalNeedsV2(ops, op) || (op.Kind != domain.AttemptOperationModelV1 && op.Kind != domain.AttemptOperationCompactionV1 && op.Kind != domain.AttemptOperationMCPToolV1) || source.Validate() != nil || run.ID != op.Scope.RunID || run.TenantID != op.Scope.TenantID || run.SessionID != op.Scope.SessionID {
 		return 0, domain.ErrMembershipDenied
@@ -97,7 +97,7 @@ func localTerminalProspectiveBytesV2(run domain.Run, product domain.ProductLimit
 		}
 	}()
 	manifest := domain.ArtifactManifest{ID: canonicaloutput.ManifestIDV1(run.ID), TenantID: run.TenantID, RunID: run.ID, CreatedAt: localTerminalSizeTime}
-	encoded, err := canonicaloutput.EncodeCompletionV1(run.ID, product, ports.ExecutionResult{Summary: "x", ToolEvents: toolEvents}, manifest.ID)
+	encoded, finalExtra, err := localProspectiveInstructionCompletion(run, product, policy, op.Scope, toolEvents, n, false)
 	if err != nil {
 		return 0, ErrTerminalCapacity
 	}
@@ -114,7 +114,7 @@ func localTerminalProspectiveBytesV2(run domain.Run, product domain.ProductLimit
 		if i == len(toolEvents) {
 			// The containing normalized MODEL body bounds its JSON-escaped
 			// final display, including quotes, with unchanged string encoding.
-			upper = upper - 3 + n
+			upper += finalExtra
 		} else if op.Kind == domain.AttemptOperationMCPToolV1 && i == len(toolEvents)-1 {
 			// The complete normalized MCP result contains EVERY quoted text
 			// string once. Canonical result content keeps those strings and

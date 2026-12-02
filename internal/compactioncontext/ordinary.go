@@ -29,6 +29,10 @@ func BuildOrdinaryV1(profile domain.ConfiguredInferenceProfileV1, limits domain.
 
 func buildOrdinarySourceV1(s *generationSourceV1, parent *ParentV1) (*configuredinference.FrozenRequestV1, error) {
 	p := s.program
+	instructions, _, err := instructionBundleV1(p.policy)
+	if err != nil {
+		return nil, err
+	}
 	frames := make([]historicalFrameV1, 0, len(s.frames))
 	var protected []historicalFrameV1
 	parentProtected := make(map[string]bool)
@@ -92,7 +96,7 @@ func buildOrdinarySourceV1(s *generationSourceV1, parent *ParentV1) (*configured
 		return nil, err
 	}
 	frozen, err := configuredinference.FreezeRequestV1(p.profile, p.limits, configuredinference.RequestV1{
-		Messages: []configuredinference.MessageV1{{Role: configuredinference.RoleSystemV1, Text: ordinaryInstructionsV1}, {Role: configuredinference.RoleUserV1, Text: text}},
+		Messages: []configuredinference.MessageV1{{Role: configuredinference.RoleSystemV1, Text: instructions}, {Role: configuredinference.RoleUserV1, Text: text}},
 		Tools:    p.tools, MaxOutputTokens: min(uint64(2048), p.limits.MaxOutputTokens),
 	})
 	if errors.Is(err, configuredinference.ErrRequestBytes) {

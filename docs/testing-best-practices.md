@@ -345,8 +345,8 @@ The policy derives selectors from the actual Make recipes and checks exact
 family membership and the union against the recursive full-root corpus and
 adversarial future names, including citation prefix-alone, future, near-miss,
 singular `Citation` and overlapping-looking suffixes. All seven partitions must
-be populated. The current top-level census is seventeen, distributed
-`1/3/2/2/2/4/3`; this is not a per-leaf selector list. The policy retains
+be populated. The current top-level census is eighteen, distributed
+`1/3/2/2/2/5/3`; this is not a per-leaf selector list. The policy retains
 the exact target map and
 guard/order/ignored-failure mutations. Source checks are not whole-loop proof.
 

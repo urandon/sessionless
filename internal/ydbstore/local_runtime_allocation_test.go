@@ -105,6 +105,17 @@ func localRuntimeStructuralSpending(t *testing.T, p domain.OwnedAgentProfileCurr
 	return v
 }
 
+// Closed TEST-only pre-intake instruction DATA. Zero deliberately preserves
+// unrelated structural fixtures; it never maps an unknown version to legacy.
+type LocalFirstModelInstructionCase uint8
+
+const (
+	LocalFirstModelStructuralInstruction LocalFirstModelInstructionCase = iota
+	LocalFirstModelKnownLegacy
+	LocalFirstModelUnknownBundle
+	LocalFirstModelUnknownVersion
+)
+
 // Real private-file intake, OS executable/host/net observation and Store profile
 // publication over a deterministic SQL model. No native YDB, model, socket or
 // external-service funding/qualification is exercised.
@@ -117,7 +128,8 @@ type localRuntimeActualPrebuild struct {
 	sourceParent                                            context.Context
 	endpoint                                                string
 	laterPriceObservation                                   bool
-	compiledCompaction                                      bool    // closed synthetic declaration, installed BEFORE Source intake
+	compiledCompaction                                      bool // closed synthetic declaration, installed BEFORE Source intake
+	instructionCase                                         LocalFirstModelInstructionCase
 	mcpModelDescription                                     string  // optional bounded public tool prose, installed BEFORE all grant/policy/source seals
 	mcpSyntheticPriceMicrounits                             *uint64 // optional independent finite price BEFORE intake; nil preserves the original paid fixture
 	inputTokens, outputTokens, modelWindowTokens            uint64
@@ -301,6 +313,24 @@ func newLocalRuntimeActualFixture(t *testing.T, runningExecutable, acceptReceipt
 		t.Fatal(err)
 	}
 	c, p := &manifest.Configuration, &manifest.Profile
+	if len(prebuild) == 1 {
+		choice := prebuild[0].instructionCase
+		if prebuild[0].compiledCompaction && choice != LocalFirstModelStructuralInstruction && choice != LocalFirstModelKnownLegacy {
+			t.Fatal("compiled calibration cannot be combined with a negative instruction declaration")
+		}
+		switch choice {
+		case LocalFirstModelStructuralInstruction:
+			// Preserve the original unqualified declaration, including calibration.
+		case LocalFirstModelKnownLegacy:
+			p.InstructionVersion, p.CompactionPolicyDigest = compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1()
+		case LocalFirstModelUnknownBundle:
+			p.InstructionVersion, p.CompactionPolicyDigest = compactioncontext.InstructionVersionV1, strings.Repeat("f", 64)
+		case LocalFirstModelUnknownVersion:
+			p.InstructionVersion, p.CompactionPolicyDigest = "fixture-unsupported-instructions.v1", compactioncontext.CompactionPolicyDigestV1()
+		default:
+			t.Fatal("unsupported test-only pre-intake instruction case")
+		}
+	}
 	if len(prebuild) == 1 && prebuild[0].compiledCompaction {
 		p.InstructionVersion, p.CompactionPolicyDigest = compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1()
 		// Synthetic BODY proves software wiring, never a qualified real model.

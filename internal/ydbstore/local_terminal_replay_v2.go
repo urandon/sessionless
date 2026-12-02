@@ -38,7 +38,7 @@ func (c *localTerminalCompletionV2) readRetainedV2(ctx context.Context, body []b
 	}
 	// These are the same original admitted product limits, not historical
 	// hard-ceiling defaults or permission reconstructed from a caller capsule.
-	encoded, err := buildLocalCanonicalPlanV2(c.run, p.parent.source.state.snapshot.Job.Job.Limits, p.parent.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), capsule.ProfileDigest, nil, ops, c.manifest.ID)
+	encoded, err := buildLocalCanonicalPlanV2(c.run, c.productLimits, p.parent.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), capsule.ProfileDigest, nil, ops, c.manifest.ID)
 	if err != nil {
 		return deny()
 	}
@@ -54,7 +54,7 @@ func (c *localTerminalCompletionV2) readRetainedV2(ctx context.Context, body []b
 			return deny()
 		}
 	}
-	if p.verifyCleanupRetained(ctx) != nil {
+	if c.verifyReplayRetained(ctx) != nil {
 		return deny()
 	}
 	return c.readCanonicalMaterials(ctx)

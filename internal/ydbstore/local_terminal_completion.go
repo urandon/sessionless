@@ -15,16 +15,19 @@ import (
 // One immutable private package from the ORIGINAL cleanup producer. This is
 // neither a second execution runner nor a caller-authored completion DTO.
 type localTerminalCompletionV2 struct {
-	self         *localTerminalCompletionV2
-	cleanup      *LocalTerminalCleanupV1
-	run          domain.Run
-	attempt      domain.Attempt
-	reservation  domain.QuotaReservation
-	manifest     domain.ArtifactManifest
-	drafts       []domain.SessionEventDraft
-	cancellation domain.SessionEventDraft
-	evidence     domain.ExecutionEvidenceV2
-	custody      domain.RunTerminalCustodyV1
+	self        *localTerminalCompletionV2
+	cleanup     *LocalTerminalCleanupV1
+	run         domain.Run
+	attempt     domain.Attempt
+	reservation domain.QuotaReservation
+	// Copy the admitted scalar limits while capturing the original job. The
+	// retained encoders can run after the captured Source snapshot is cleared.
+	productLimits domain.ProductLimits
+	manifest      domain.ArtifactManifest
+	drafts        []domain.SessionEventDraft
+	cancellation  domain.SessionEventDraft
+	evidence      domain.ExecutionEvidenceV2
+	custody       domain.RunTerminalCustodyV1
 }
 
 func localTerminalHash(namespace string, value any) (string, error) {
@@ -138,7 +141,7 @@ func prepareLocalTerminalCompletion(r *LocalTerminalCleanupV1) (*localTerminalCo
 		return nil, domain.ErrMembershipDenied
 	}
 	job := h.source.state.snapshot.Job
-	c := &localTerminalCompletionV2{cleanup: r, run: p.publicationRun.Clone(), attempt: job.Attempt, reservation: job.Reservation,
+	c := &localTerminalCompletionV2{cleanup: r, run: p.publicationRun.Clone(), attempt: job.Attempt, reservation: job.Reservation, productLimits: job.Job.Limits,
 		manifest: manifest, drafts: append([]domain.SessionEventDraft(nil), p.drafts...), cancellation: p.cancellation, evidence: evidence, custody: custody}
 	c.self = c
 	return c, nil

@@ -296,9 +296,22 @@ func TestLocalSessionTerminalCompletionReplayConflictsConnected(t *testing.T) {
 }
 
 func TestLocalSessionTerminalCompletionSourceClearOverlapConnected(t *testing.T) {
-	session, seed, fixture, peer, blobs := newCompletionSession(t, false)
-	if _, err := session.RunModelStep(t.Context()); err != nil {
-		t.Fatal(err)
+	t.Run("model_only", func(t *testing.T) { testCompletionSourceClearOverlap(t, false) })
+	t.Run("derived_context", func(t *testing.T) { testCompletionSourceClearOverlap(t, true) })
+}
+
+func testCompletionSourceClearOverlap(t *testing.T, derived bool) {
+	t.Helper()
+	session, seed, fixture, peer, blobs := newCompletionSession(t, derived)
+	steps, wantCalls := 1, 1
+	if derived {
+		steps, wantCalls = 3, 5
+	}
+	for i := 0; i < steps; i++ {
+		result, err := session.RunModelStep(t.Context())
+		if err != nil || !result.Model.SendAttempted || (result.Compaction != nil) != (i > 0) {
+			t.Fatalf("model step %d: sent=%t compaction=%t err=%v", i, result.Model.SendAttempted, result.Compaction != nil, err)
+		}
 	}
 	h, _ := prepareTerminalPublication(t, session, blobs.terminalSessionBlobs)
 	if err := h.PublishOutput(t.Context()); err != nil {
@@ -310,6 +323,9 @@ func TestLocalSessionTerminalCompletionSourceClearOverlapConnected(t *testing.T)
 	}
 	fixture.ObserveCompletion()
 	before, stats := fixture.Snapshot(t), seed.Stats()
+	if derived && (before.Run.DerivedContext == nil || len(before.Run.DerivedContext.Inventory) != 2) {
+		t.Fatal("overlap must exercise original verification of both retained generations")
+	}
 	blobs.stateMu.Lock()
 	puts := blobs.capsulePuts + blobs.eventPuts
 	blobs.stateMu.Unlock()
@@ -328,16 +344,17 @@ func TestLocalSessionTerminalCompletionSourceClearOverlapConnected(t *testing.T)
 		if after.Run.Status != domain.RunSucceeded || after.Attempt.Status != domain.AttemptSucceeded || after.Reservation.Status != domain.ReservationCommitted || after.Finalizations != 1 || len(after.Events) != 1 || after.Events[0].Kind != domain.SessionEventAssistantMessage || after.Run.TerminalCustody == nil || after.Run.TerminalCustody.Correspondence == nil || after.EvidenceRecord == "" || after.LeasePresent || after.ActiveRuns != 0 {
 			t.Fatal("clear race produced partial canonical success")
 		}
-		if err := cleanup.Complete(t.Context()); err != nil {
-			t.Fatal("actual committed clear-race replay", err)
-		}
 	} else {
 		if !reflect.DeepEqual(before, after) {
 			t.Fatal("denied clear race changed canonical state", err)
 		}
-		if err := cleanup.Complete(t.Context()); err == nil {
-			t.Fatal("cleared uncommitted source retried into success")
-		}
+	}
+	// Both calls have joined; the captured Source is now cleared. An exact
+	// non-derived commit can be observed, but replay cannot resurrect a cleared
+	// uncommitted Source or skip original derived verification.
+	wantReplay := err == nil && !derived
+	if replayErr := cleanup.Complete(t.Context()); (replayErr == nil) != wantReplay {
+		t.Fatalf("clear-race replay: derived=%t first=%v wantSuccess=%t replay=%v", derived, err, wantReplay, replayErr)
 	}
 	if !reflect.DeepEqual(after, fixture.Snapshot(t)) || stats != seed.Stats() {
 		t.Fatal("clear-race replay repeated canonical/provider effects")
@@ -360,8 +377,8 @@ func TestLocalSessionTerminalCompletionSourceClearOverlapConnected(t *testing.T)
 	peer.mu.Lock()
 	calls := len(peer.kinds)
 	peer.mu.Unlock()
-	if calls != 1 {
-		t.Fatal("clear race resent MODEL", calls)
+	if calls != wantCalls {
+		t.Fatalf("clear race changed peer call count: got %d want %d", calls, wantCalls)
 	}
 }
 

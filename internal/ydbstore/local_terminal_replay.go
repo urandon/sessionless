@@ -41,6 +41,26 @@ type localRetainedTerminalOperationV1 struct {
 	EventIDs       []domain.SessionEventID              `json:"event_ids"`
 }
 
+// Exact replay without derived context is independent of the captured Source.
+// Derived verification still reads its original history and view, which Clear
+// owns under the same lock. Do not retain or recreate those buffers for replay.
+func (c *localTerminalCompletionV2) verifyReplayRetained(ctx context.Context) error {
+	if c.run.DerivedContext == nil {
+		return nil
+	}
+	p := c.cleanup.owner
+	source := p.parent.source
+	if source == nil || source.state == nil {
+		return domain.ErrMembershipDenied
+	}
+	source.state.mu.Lock()
+	defer source.state.mu.Unlock()
+	if source.state.cleared || ctx.Err() != nil {
+		return domain.ErrMembershipDenied
+	}
+	return p.verifyCleanupRetainedLocked(ctx)
+}
+
 func (c *localTerminalCompletionV2) readRetained(ctx context.Context) (_ *ports.CanonicalEventMaterialSetV1, err error) {
 	if !c.original() || ctx == nil || ctx.Err() != nil || c.run.TerminalCustody == nil {
 		return nil, domain.ErrMembershipDenied
@@ -111,7 +131,7 @@ func (c *localTerminalCompletionV2) readRetained(ctx context.Context) (_ *ports.
 			return nil, domain.ErrMembershipDenied
 		}
 	}
-	if p.verifyCleanupRetained(ctx) != nil {
+	if c.verifyReplayRetained(ctx) != nil {
 		return nil, domain.ErrMembershipDenied
 	}
 	policy := entry.parent.Authority.HarnessBinding.AgentLoopPolicy
@@ -127,7 +147,7 @@ func (c *localTerminalCompletionV2) readRetained(ctx context.Context) (_ *ports.
 	if decodeErr != nil {
 		return nil, domain.ErrMembershipDenied
 	}
-	encoded, encodeErr := encodeLocalInstructionCompletion(c.run, p.parent.source.state.snapshot.Job.Job.Limits, policy.Clone(), ops, ports.ExecutionResult{Summary: final.Text}, c.manifest.ID)
+	encoded, encodeErr := encodeLocalInstructionCompletion(c.run, c.productLimits, policy.Clone(), ops, ports.ExecutionResult{Summary: final.Text}, c.manifest.ID)
 	if encodeErr != nil {
 		return nil, domain.ErrMembershipDenied
 	}
@@ -170,7 +190,7 @@ func (c *localTerminalCompletionV2) readRetainedV3(ctx context.Context, body []b
 		}
 		ops[i] = LocalCompactionOperationV1{Reservation: item.Reservation, Observation: item.Observation, Response: item.NormalizedBody}
 	}
-	encoded, err := buildLocalCanonicalPlanV3(c.run, p.parent.source.state.snapshot.Job.Job.Limits, p.parent.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), capsule.ProfileDigest, nil, p.parent.entry.source, ops, capsule.Consents, capsule.ModelCatalogs, c.manifest.ID)
+	encoded, err := buildLocalCanonicalPlanV3(c.run, c.productLimits, p.parent.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), capsule.ProfileDigest, nil, p.parent.entry.source, ops, capsule.Consents, capsule.ModelCatalogs, c.manifest.ID)
 	if err != nil {
 		return deny()
 	}
@@ -186,7 +206,7 @@ func (c *localTerminalCompletionV2) readRetainedV3(ctx context.Context, body []b
 			return deny()
 		}
 	}
-	if p.verifyCleanupRetained(ctx) != nil {
+	if c.verifyReplayRetained(ctx) != nil {
 		return deny()
 	}
 	return c.readCanonicalMaterials(ctx)

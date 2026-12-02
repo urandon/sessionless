@@ -130,7 +130,7 @@ func (p *LocalPreparedOutputV1) FinishCleanup(ctx context.Context) (_ *LocalTerm
 			return deny()
 		}
 	}
-	if p.verifyCleanupRetained(call) != nil || call.Err() != nil {
+	if p.verifyCleanupRetainedLocked(call) != nil || call.Err() != nil {
 		return deny()
 	}
 	// Preupload the original fixed cancellation notice BEFORE the irreversible
@@ -201,7 +201,8 @@ func (p *LocalPreparedOutputV1) rejoinCleanupLocked(ctx context.Context, q *owne
 	return nil
 }
 
-func (p *LocalPreparedOutputV1) verifyCleanupRetained(ctx context.Context) error {
+// Caller holds p.parent.source.state.mu for the captured history and view.
+func (p *LocalPreparedOutputV1) verifyCleanupRetainedLocked(ctx context.Context) error {
 	metadata := p.publicationRun.DerivedContext
 	if metadata == nil {
 		return nil

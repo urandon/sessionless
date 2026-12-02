@@ -251,6 +251,30 @@ jobs:
       - name: Checkout mirrored commit
         uses: actions/checkout@v6
 
+      - name: Prove cold Go caches are absent or empty
+        if: "startsWith(github.event.head_commit.message, 'ci(cold-go): ')"
+        shell: bash
+        run: |
+          set -eu
+          test "$GOCACHE" = "$GITHUB_WORKSPACE/.git/sessionless-go-cache/go-build"
+          test "$GOMODCACHE" = "$GITHUB_WORKSPACE/.git/sessionless-go-cache/go-mod"
+          test ! -L "$GITHUB_WORKSPACE/.git/sessionless-go-cache"
+          for cache_dir in "$GOCACHE" "$GOMODCACHE"; do
+            test ! -L "$cache_dir"
+            if test -e "$cache_dir"; then
+              test -d "$cache_dir"
+              entries=$(find "$cache_dir" -mindepth 1 -maxdepth 1 -print -quit)
+              test -z "$entries"
+            fi
+          done
+
+      - name: Set up pinned Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+          cache: "${{ !startsWith(github.event.head_commit.message, 'ci(cold-go): ') }}"
+
       - name: Set up pinned Node.js
         uses: actions/setup-node@v6
         with:
@@ -266,6 +290,9 @@ jobs:
 
       - name: Run browser and accessibility fixtures
         run: make web-browser-test
+
+      - name: Render citations from the offline SEARCH producer
+        run: make web-produced-citations-test
 
   ydb:
     name: YDB schema and state store

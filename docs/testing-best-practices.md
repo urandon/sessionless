@@ -413,8 +413,8 @@ changed graph.
 A reviewed push whose HEAD commit message starts with `ci(cold-go): ` requests
 explicit cold Go build/module-cache qualification. GitHub's `startsWith` is
 case-insensitive; a quoted prefix later in a PR/merge-message body does not
-trigger it. All nine host-Go jobs (`verify`, `go-local`, `go-connected`,
-`go-connected-remainder`, `go-search`, `go-runtime`, `ydb`,
+trigger it. All ten host-Go jobs (`verify`, `go-local`, `go-connected`,
+`go-connected-remainder`, `go-search`, `go-runtime`, `web-browser`, `ydb`,
 `ydb-security-isolated`, `local-stand`) disable setup-go cache restore and
 post-save for that intent. Immediately after checkout, before setup-go or any
 other Go/repository command, each job proves its configured repository

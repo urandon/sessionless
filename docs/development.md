@@ -510,6 +510,17 @@ gated `make web-browser-install` installs pinned Chromium, and
 `make web-browser-test` runs the Playwright end-to-end and axe accessibility
 suites. CI adds Playwright's Linux system dependencies through the same target.
 
+With the locked Web dependencies and Chromium already installed, run
+`make web-produced-citations-test` to join the offline two-SEARCH producer and
+the actual WebUI on desktop and mobile Chromium. The Go fixture writes only the
+public BFF history, matching history after fixture re-login, and a revoked-session
+denial to a private temporary directory. Playwright replays those raw bodies on
+the history route; other API routes remain browser fixtures. It checks ordered
+accessible links, reload and removal of the answer after a denied poll. It
+does not open the cited sites, use a real provider or prove live browser login.
+The existing Web browser CI job also runs this target, using the same pinned Go
+setup and cold-cache contract as the other Go jobs.
+
 `make test` checks formatting, runs `go vet`, unit tests, and the race detector.
 It sets an explicit 15-minute per-package test deadline for the growing
 Store/worker conformance suites. The Go verification CI job has a separate

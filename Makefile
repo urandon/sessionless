@@ -53,6 +53,7 @@ help:
 		'make web-ci         install locked WebUI dependencies and run deterministic checks/build' \
 		'make web-browser-install install the pinned Chromium browser runtime' \
 		'make web-browser-test run the separately gated Playwright and axe suites' \
+		'make web-produced-citations-test render actual controlled SEARCH history in Chromium' \
 		'make generate       run Go generators' \
 		'make test           formatting, static analysis, unit tests, race detector' \
 		'make test-mcp-offline verify synthetic joined TLS/Store MCP flow; no public traffic' \
@@ -410,6 +411,22 @@ web-browser-install: web-install
 web-browser-test: web-install
 	npm --prefix $(WEB_DIR) run test:e2e
 	npm --prefix $(WEB_DIR) run test:a11y
+
+.PHONY: web-produced-citations-test
+web-produced-citations-test: prepare
+	test -x "$(WEB_DIR)/node_modules/.bin/playwright"
+	@set -eu; \
+	for package in localloopback providerloopsession worker; do \
+		path="internal/$$package/search_offline_fixture.go"; \
+		test ! -e "$$path" && test ! -L "$$path" || exit 1; \
+	done; \
+	umask 077; \
+	bundle=$$(mktemp -d "$(CURDIR)/.build/citation-browser.XXXXXXXX"); \
+	trap 'rm -f "$$bundle/history.json" "$$bundle/refreshed.json" "$$bundle/denied.json"; rmdir "$$bundle"' 0; \
+	trap 'exit 1' HUP INT TERM; \
+	export SESSIONLESS_CITATION_BROWSER_BUNDLE="$$bundle"; \
+	go test -race -count=1 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOfflineCitationsTwoSearchOriginalProducer$$' ./internal/ydbstore; \
+	cd "$(WEB_DIR)" && node node_modules/@playwright/test/cli.js test --config playwright.produced-citations.config.ts
 
 integration: prepare
 	go test -race -tags=integration ./test/integration/...

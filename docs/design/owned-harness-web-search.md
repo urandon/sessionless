@@ -1,7 +1,15 @@
 # Bounded web search for the owned harness
 
-Version: 0.2.8, closed search-credential custody amendment candidate. The
-credential section below extends 0.2.7's original actor, tool-catalog lineage
+Version: 0.2.14, immutable identity-read configuration across the original BFF
+and worker owners. Terminal consent-stop scheduling retains the original cleanup
+deadline. The 0.2.12 explicit local worker credential-backend assembly startup
+contract below supplies the existing encrypted backend without discovering keys
+or changing its wire. The 0.2.11 wait limits below
+clarify per-call SQL limits and aggregate waiting costs without extending the
+original claim. The 0.2.10 cross-process private consent-reading role
+clarifies original-owner argument custody; the 0.2.9 retained formats and
+0.2.8 search-credential contracts are unchanged. The credential section
+extends 0.2.7's original actor, tool-catalog lineage
 and executable-readiness contracts without replacing them.
 Predecessor 0.2.6 defines original-grant consumption and
 historical stop; this amendment preserves those contracts.
@@ -389,7 +397,8 @@ linked checklist in comments, without rewriting original assignments:
   and quality measurements remain required for the full outcome, not hidden
   prerequisites for an honest earlier actor/catalog implementation.
 
-Reuse the existing logical-call budget: three SQL callbacks total, at most 32
+Capture and creation share one existing ten-second logical-call budget: three
+SQL callbacks total, at most 32
 statements per callback/96 total and 4 MiB metadata including out-of-SQL bodies.
 Compose private capture/create phases; do not nest the current two-transaction
 `CreateWebSearchConsent` inside a capture that has consumed its allowance, reset
@@ -502,6 +511,65 @@ keys. This common backend requires no user-host filesystem. Reuse the existing
 YDB binding/CAS/cleanup/candidate-fence records as the sole resource/generation
 authority; no table, active-binding ledger, generic `BlobStore.List` or copied
 subscription-store state is added.
+
+#### Local worker startup and injected encryption key
+
+For the opt-in local worker command, select the dedicated encryption key through
+two explicit nonsecret operator settings: `WORKER_SEARCH_CREDENTIAL_KEY_FILE`
+and `WORKER_SEARCH_CREDENTIAL_KEY_EPOCH`. The path is absolute and canonical;
+the epoch must satisfy the existing encrypted-backend contract. The environment
+carries neither key bytes nor a search-provider secret. Do not search home
+directories, infer a key from another setting, generate a key at startup, reuse
+the Source HMAC key, or substitute an epoch. Inherited descriptors would require
+a new supervisor protocol; they are not this local command's injection path.
+Cloud key acquisition/KMS and real provisioning remain separate operations.
+
+Distinguish authenticated declaration omission from Source failure before key
+I/O. Add one nonsecret `Source.SearchCredentialConfiguration` accessor returning
+an owned declaration copy, or nil only for an authenticated omitted declaration.
+It validates the original installation/receipt and lifetime; closure, replacement
+or invalid evidence returns an error, never omission. This construction DATA is
+not current permission. Serving still uses the existing exact-profile
+`ReadSearchCredentialDeclaration` and all binding, grant, consent and send checks.
+Omission requires both operator settings absent and performs no key-file I/O.
+A present declaration requires both valid settings; otherwise startup fails
+before the worker accepts invocations. Nonlocal execution rejects stray local
+key settings and constructs no local credential service.
+
+The command-private Unix loader walks directory descriptors without following
+symlinks and opens only the selected regular file, owned by the effective user,
+mode0600, one hard link, exactly32 bytes and not an all-zero key. Bound the read to33 bytes;
+before and after reading, verify that the opened descriptor, no-follow named
+entry and canonical parent/path binding still identify the same selected file,
+with unchanged size and permissions. A still-valid old descriptor does not
+permit a replaced name. Close every descriptor on every outcome and reject
+unsupported platforms. Return only a
+redacted error. Neither keys nor private paths enter logs, public DTOs, the
+installation manifest or process arguments. Clear every caller-owned mutable
+key buffer on every exit, including partial intake, failed validation and failed
+backend construction. After successful construction, immediately clear the input;
+only the encrypted backend retains its own bounded copy.
+
+After the existing YDB and private S3 clients are constructed, build one existing
+encrypted credential adapter with that key/epoch and the actual binding Store.
+Construct one concrete InvocationService with the existing clock and ID source;
+its unsupported MODEL delivery-planner arm is closed and cannot issue a MODEL
+delivery template. Pass this exact optional owner through LocalRuntime and the
+immutable Store/bridge/keeper tuple. Do not install a fake ready object, a second
+binding store, a mutable setter, environment secret discovery or a second SDK.
+This constructor wiring alone does not advertise SEARCH.
+
+The command retains the adapter for process lifetime. First drain HTTP callbacks
+and join all invocation cleanup; then close the encrypted adapter with a bounded
+context before closing Source and YDB. If consumers do not join, retain the
+borrowed owners/key state and report failure rather than asserting erasure or
+closing dependencies beneath them. Startup-failure paths obey the same ordering.
+Controlled tests cover omission without I/O, missing/stray settings, exact key
+and epoch validation, symlink/hardlink/owner/mode/size denials, named-entry
+replacement while the original descriptor remains valid, clearing on intake
+and constructor failure, exact-owner propagation, default-off behavior and drain/close failure.
+Use only test-owned synthetic keys and peers; these tests grant no real key-file
+read, credential provisioning or live backend access.
 
 Use one private constant namespace, outside ordinary artifact/presign paths:
 
@@ -721,12 +789,48 @@ mint a grant, extend its scope or create a transferable dispatch capability.
 
 The original worker waits within its sole physical claim. Waiting consumes the
 same 120-second active wall-time ceiling and every shorter lease, grant, price,
-allocation and cost window; it is not a pause or deadline extension. Reads and
-UI refreshes have finite per-request and aggregate budgets. Deadline, denial,
-cancellation or revocation ends the pending request with an explicit stop and
-zero search sends. A late approval cannot reopen it. Worker loss is reconcile-
-only: even a durable approval does not authorize a new worker, renewed admission,
-resume, fresh Run replay or replacement claim to send this query.
+allocation and cost window; it is not a pause or deadline extension. Each poll
+is one existing logical call, bounded by ten seconds, three SQL callbacks,
+32 statements per callback and 96 total. Every poll is also clamped to the
+original entry, pending-request and caller-context deadlines. It never nests
+another public call or renews admission.
+
+One private counter on the original entry permits at most 24 polls shared by
+both search requests in the Attempt. The first poll may begin immediately;
+subsequent poll starts are at least five seconds apart, including across
+requests. All polls share a four-MiB aggregate metadata-materialization limit,
+including actual copies. Before each poll, seed its existing private authority
+budget with bytes already spent; charge prospective materialization before
+copying and retain charges on failure. Neither a new poll nor a second request
+resets this aggregate allowance. SQL callbacks never perform body I/O. The
+original holder retains immutable argument and grant evidence; each poll
+authenticates the existing current parent, canonical actor, Source, claim,
+fence and consent in its transaction, with current Web-session authority
+required for a recorded decision. It does not reload argument or grant bodies.
+
+The terminal negative-only Stop is not another healthy pending poll. Once the
+sealed request expires, it may start immediately within the original holder's
+existing fixed cleanup deadline, including when that window is shorter than
+the five-second polling interval. It consumes one remaining call from the same
+24-call allowance and the same four-MiB metadata budget. It neither updates the
+positive poll's last-start time nor reopens failed positive waiting. Exhausted
+allowances still deny it; there is no extra call, retry, refund, renewed window,
+body/key I/O or dispatch. The transaction authenticates the original holder and
+stored request and preserves an already recorded immutable stop decision;
+expiry must not replace an authenticated denial committed before the cutoff.
+An arbitrary authority, Source or storage error cannot select this stop path.
+
+Poll again only after a successful authenticated pending result. An authority,
+Source or storage error fails closed and is not retried as healthy pending.
+Exhausting the poll or byte limit denies search before send and preserves
+unreserved custody through the existing reconcile-only path; exhaustion alone
+does not invent a revoked, expired, cancelled or worker-lost terminal fact.
+An observed deadline, denial, cancellation or revocation uses its existing
+explicit stop with zero search sends. A late approval cannot reopen it. Worker
+loss is reconcile-only: even a durable approval does not authorize a new worker,
+renewed admission, resume, fresh Run replay or replacement claim to send this
+query. WebUI refreshes remain separately bounded authenticated requests and do
+not reset the worker's counter, metadata allowance or original deadlines.
 
 Approval is necessary, never sufficient. The existing reserve operation atomically
 rechecks the exact approved receipt and all current authority, then reserves the
@@ -740,10 +844,12 @@ public queries remain supported; there is no static-query substitute.
 
 ### Original-owner argument custody
 
-The consent argument `BlobRef` remains in its original Attempt namespace. It
-must be produced and read by the same scoped operation-body owner that owns
-ordinary request/result bytes; a map fixture or an arbitrary BlobStore reader
-is not integration evidence. Add one closed physical-key arm:
+The consent argument `BlobRef` remains in its original Attempt namespace. The
+worker's original scoped operation-body owner produces it and performs serving
+reads alongside ordinary request/result bytes. It remains the sole owner of
+physical inventory, uncertain writes, cleanup and erasure. A separate BFF DATA
+reader does not reconstruct or replace that owner. A map fixture or a matching
+key/hash alone is not original producer provenance. Use the closed physical-key arm:
 
 ```text
 <SessionRunObjectPrefix>attempts/<AttemptID>/consent-arguments-v1/<scope-hash>/consent-args-v1.<size>.<sha256>
@@ -758,7 +864,7 @@ foreign Attempt/hash, malformed metadata and arbitrary historical paths;
 never normalize a path or fall back to a broad prefix reader. Existing
 ordinary relative references and physical keys remain byte-for-byte unchanged.
 
-Both arms share the original Store state, synchronous I/O gate, caller context,
+Both worker arms share the original Store state, synchronous I/O gate, caller context,
 operation deadline, sticky uncertain-write latch, prospective physical write
 and byte charges, and bounded inventory. Charge and remember the actual
 predicted `BlobRef` before copying or PUT; failed or ambiguous PUT/readback
@@ -804,6 +910,75 @@ shared copy/concurrency gates; combined count/byte exhaustion; uncertain PUT,
 failed/late readback and Close; mixed cleanup failure before any delete; strict
 ordinary operation lookup; and unchanged unsupported terminal/deletion denial.
 No table, migration, credential, live call or runtime activation is introduced.
+
+#### Private consent reads in the BFF
+
+The BFF may read the exact original consent object through a separate read-only
+adapter implementing `AttemptOperationBodyStoreV1`. It accepts only the scope,
+reference and cap selected by the authenticated Store intent read, uses the
+existing `ParseAttemptOperationConsentArgumentsRefV1`, and rejects ordinary
+operation references, grant locators, foreign scopes and arbitrary paths. Check
+the positive canonical size, lowercase digest and 4-KiB ceiling before Open.
+One synchronous bounded Open/read/Close verifies the actual length and SHA256,
+returns fresh caller-owned bytes and clears failed buffers. The adapter retains
+only an Open-capable dependency; it exposes no write, delete, list, cache,
+inventory, receipt, cleanup or dispatch operation. It cannot prove who wrote an
+object or create a serving holder from its bytes.
+
+The existing Store owns disclosure: authenticated intent selection precedes
+body I/O, exact argument validation follows it, and a fresh current-authority
+transaction rechecks the original actor, Web session, membership, participation,
+grant, claim/fence and expiry before releasing query data. The same reopened
+Source supplies the BFF's existing verifiers and V2 grant custody. Grant bytes
+never come from this consent-body adapter. Construct the BFF's single Store with
+those dependencies; do not add a mutable reader setter or a fake worker entry.
+Mount consent routes only in the explicitly selected local composition. This
+does not make SEARCH ready for the model catalog or enable a live profile.
+
+The read uses the existing ten-second logical-call deadline and prospective
+body/copy charges within three SQL callbacks, 32 statements per callback and
+4 MiB metadata. The private response remains at most 8 KiB. Missing, deleted,
+corrupt or unjoinable data denies without repair, re-PUT, fallback or a
+manufactured stop. Revocation, cancellation, permission loss or Source closure
+during I/O must deny disclosure at the original checks. Concurrent worker
+cleanup may make the read fail; the BFF neither delays cleanup indefinitely nor
+infers an erasure receipt or recreates an object. Returned readers must honor
+context and synchronous Close; no detached goroutine manufactures cancellation.
+
+Prove the seam with an original `WriteConsentArguments` producer and a separate
+BFF Store/reader sharing only authenticated durable facts and BlobStore. Cover
+the closed key/cap/integrity rules, no writes/deletes, cleanup/read races and
+revocation during body I/O. A synthetic pending row is reader-seam evidence,
+not the genuine MODEL producer; the joined bridge still requires original
+pending creation, authenticated decision and the same-claim continuation.
+
+#### Immutable identity language across BFF and worker
+
+The Web process and original worker must explicitly select compatible identity
+record semantics. A V2 BFF approval cannot be consumed by a worker that still
+decodes V1 cookies. Do not infer a mode from JSON, retry a failed V2 parse as V1,
+or pass an already-authorized browser snapshot across transaction owners.
+
+Trusted constructor DATA `WebIdentityReadModeV2` carries only the ordered public
+provider bindings. Derive its manifest through `WebIdentityManifestDigestV2`;
+validate and deep-copy before the Runtime or Store escapes. The worker forwards
+it through the existing `StoreOptions` into the original bootstrap-created Store.
+No second Store, setter, reload, login/proof service, client secret or HMAC key is
+needed. Nil library options deliberately select pre-cutover V1; the selected local
+worker command parses exact `WEB_IDENTITY_VERSION` before opening dependencies.
+V2 requires the same enabled-provider, HTTPS Web origin, client-ID and issuer pins
+as the BFF. This DATA neither grants database read-only permissions nor proves
+schema/data cutover or old-writer retirement.
+
+Both private polling and joined reserve/before-send callbacks use that SAME
+Store's immutable mode and actual current forward-identity/revision checks.
+Keep every original actor, membership, claim, Source and budget check. Prove both
+providers through genuine queued V2 approval and continuation, with independent
+revision-only mutations at polling and pre-send and unchanged V1 controls.
+Pre-reservation denial stays unreserved/reconcile-only. A post-reservation denial
+retains its charged, truthful rejected-before-send observation and original
+terminal/cleanup owner; it must not become an uncharged retry or HTTP send.
+These controlled checks do not prove live OAuth, native YDB or profile activation.
 
 ## Adapter and network boundary
 

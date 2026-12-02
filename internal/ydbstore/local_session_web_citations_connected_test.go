@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"gitcode.com/urandon/sessionless/internal/compactioncontext"
 	"gitcode.com/urandon/sessionless/internal/configuredinference"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/ports"
@@ -24,24 +25,59 @@ import (
 	"gitcode.com/urandon/sessionless/internal/ydbstore"
 )
 
+type citationIdentityMode uint8
+
+const (
+	citationIdentityV1 citationIdentityMode = iota + 1
+	citationIdentityYandexV2
+	citationIdentityTelegramV2
+)
+
 // This uses the original Source, normal Web ingress and queued Manager, and the
 // SAME private production Runtime constructor/run/close path. Only HTTP/TLS,
 // credential storage and SQL are controlled; it is not native/live proof.
 func TestLocalSessionWebSearchOfflineCitationsOriginalProducer(t *testing.T) {
 	for _, useSearch := range []bool{false, true} {
-		t.Run(fmt.Sprintf("search_%t", useSearch), func(t *testing.T) { runLocalSessionWebCitations(t, useSearch) })
+		t.Run(fmt.Sprintf("search_%t", useSearch), func(t *testing.T) {
+			runLocalSessionWebCitationOutcome(t, useSearch, citationOutcomeOriginal, citationIdentityV1)
+		})
 	}
 }
 
-func runLocalSessionWebCitations(t *testing.T, useSearch bool) {
-	t.Helper()
-	runLocalSessionWebCitationOutcome(t, useSearch, citationOutcomeOriginal)
+// Current browser identity is controlled DATA, not a real provider-login proof.
+// Both cases retain normal ingress, independent BFF consent and original
+// Runtime/Store resolution, publication and physical cleanup.
+func TestLocalSessionWebSearchOfflineCitationsCurrentIdentityV2(t *testing.T) {
+	for _, scenario := range []struct {
+		provider domain.IdentityProvider
+		identity citationIdentityMode
+	}{
+		{domain.IdentityProviderYandex, citationIdentityYandexV2},
+		{domain.IdentityProviderTelegram, citationIdentityTelegramV2},
+	} {
+		t.Run(string(scenario.provider), func(t *testing.T) {
+			runLocalSessionWebCitationOutcome(t, true, citationOutcomeOriginal, scenario.identity)
+		})
+	}
 }
 
-func runLocalSessionWebCitationOutcome(t *testing.T, useSearch bool, mode citationOutcomeMode) {
+func runLocalSessionWebCitationOutcome(t *testing.T, useSearch bool, mode citationOutcomeMode, identity citationIdentityMode) {
 	t.Helper()
 	if mode > citationOutcomeInventedID || mode != citationOutcomeOriginal && !useSearch {
 		t.Fatal("closed original/empty/invalid/invented cited scenario")
+	}
+	var identityProvider domain.IdentityProvider
+	switch identity {
+	case citationIdentityV1:
+	case citationIdentityYandexV2:
+		identityProvider = domain.IdentityProviderYandex
+	case citationIdentityTelegramV2:
+		identityProvider = domain.IdentityProviderTelegram
+	default:
+		t.Fatal("explicit V1, Yandex V2 or Telegram V2 citation identity mode required")
+	}
+	if identity != citationIdentityV1 && (!useSearch || mode != citationOutcomeOriginal) {
+		t.Fatal("current V2 citation increment admits only original known-results SEARCH")
 	}
 	const answer = "  Compiler <reference> & examples\nexact whitespace  "
 	var calls atomic.Uint32
@@ -108,7 +144,16 @@ func runLocalSessionWebCitationOutcome(t *testing.T, useSearch bool, mode citati
 	} else {
 		search = newCitationOutcomeSearchPeer(t, mode)
 	}
-	seed := ydbstore.NewLocalSearchWebSeed(t, model.URL+"/v1", time.Time{}, configuredinference.CitedAnswerInstructionVersionV1)
+	var seed *ydbstore.LocalSearchWebSeed
+	if identity == citationIdentityV1 {
+		seed = ydbstore.NewLocalSearchWebSeed(t, model.URL+"/v1", time.Time{}, configuredinference.CitedAnswerInstructionVersionV1)
+	} else {
+		seed = ydbstore.NewLocalSearchWebSeedWithIdentityV2(t, model.URL+"/v1", time.Time{}, configuredinference.CitedAnswerInstructionVersionV1, identityProvider)
+		receipt := seed.OriginalReceipt()
+		if seed.Options.WebIdentityReadsV2 == nil || receipt.Profile.InstructionVersion != configuredinference.CitedAnswerInstructionVersionV1 || receipt.Profile.CompactionPolicyDigest != compactioncontext.CitedCompactionPolicyDigestV1() {
+			t.Fatal("V2 citation fixture lost explicit pre-intake cited instruction/bundle")
+		}
+	}
 	modelID = seed.Installation.Configuration.ModelID
 	if !seed.Empty() {
 		t.Fatal("citation fixture seeded authority")
@@ -117,7 +162,16 @@ func runLocalSessionWebCitationOutcome(t *testing.T, useSearch bool, mode citati
 	auth := newTextWebAuth(seed.Tenant, seed.Owner)
 	h := newSearchLoopWebHandler(t, seed, blobs, auth)
 	cookie, csrf := localTextWebLogin(t, h)
-	seed.SetWebSessionData(t, auth.sessions[domain.DigestSecret(cookie.Value)])
+	web := auth.sessions[domain.DigestSecret(cookie.Value)]
+	if identity == citationIdentityV1 {
+		seed.SetWebSessionData(t, web)
+	} else {
+		// Reuse the current V2 fake-browser setup, not another OAuth flow or
+		// any mutation of the already sealed Source/profile/instructions.
+		web.AuthenticatedSubject.Provider = identityProvider
+		auth.sessions[web.SessionDigest] = web
+		seed.SetWebIdentityV2Data(t, web)
+	}
 	ref, err := domain.NewCredentialSecretRef("synthetic-controlled-cited-search-reference")
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +195,16 @@ func runLocalSessionWebCitationOutcome(t *testing.T, useSearch bool, mode citati
 	blobs.event, blobs.attempt = m.Event, m.Loaded.Attempt.ID
 	wakes := &localManagerQueue{}
 	var retryErr error
-	runtime, err := worker.NewLocalRuntime(worker.LocalRuntimeConfig{Source: seed.Source, Receipt: seed.OriginalReceipt(), DB: seed.DB, Blobs: blobs, SearchCredentials: credentials, Worker: worker.Config{ScratchRoot: t.TempDir(), WorkerID: m.Claim.WorkerID, LeaseTTL: time.Hour, LeaseWatchdogInterval: 20 * time.Minute, ProjectionWakePublisher: wakes, DeliveryWakePublisher: wakes, RetryObserver: func(e error) { retryErr = e }}}, localManagerClock{})
+	identityReadsBeforeRuntime := 0
+	if identity != citationIdentityV1 {
+		var advanced bool
+		var identityErr error
+		identityReadsBeforeRuntime, advanced, identityErr = seed.WebIdentityV2Readback()
+		if advanced || identityErr != nil {
+			t.Fatal("current V2 citation baseline already changed revision", identityErr)
+		}
+	}
+	runtime, err := worker.NewLocalRuntime(worker.LocalRuntimeConfig{Source: seed.Source, Receipt: seed.OriginalReceipt(), DB: seed.DB, Blobs: blobs, SearchCredentials: credentials, WebIdentityReadsV2: seed.Options.WebIdentityReadsV2.Clone(), Worker: worker.Config{ScratchRoot: t.TempDir(), WorkerID: m.Claim.WorkerID, LeaseTTL: time.Hour, LeaseWatchdogInterval: 20 * time.Minute, ProjectionWakePublisher: wakes, DeliveryWakePublisher: wakes, RetryObserver: func(e error) { retryErr = e }}}, localManagerClock{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +260,12 @@ func runLocalSessionWebCitationOutcome(t *testing.T, useSearch bool, mode citati
 			queue: q, wakes: wakes, models: &calls, search: search,
 		})
 		return
+	}
+	if identity != citationIdentityV1 {
+		reads, advanced, identityErr := seed.WebIdentityV2Readback()
+		if ctx.Err() != nil || reads <= identityReadsBeforeRuntime || reads < 3 || advanced || identityErr != nil {
+			t.Fatalf("cited V2 producer did not consume unchanged current identity: provider=%s before=%d after=%d advanced=%t identity-error=%v context=%v", identityProvider, identityReadsBeforeRuntime, reads, advanced, identityErr, ctx.Err())
+		}
 	}
 	reservations, observations := m.OperationReadback(t)
 	final := m.TerminalSnapshot(t)

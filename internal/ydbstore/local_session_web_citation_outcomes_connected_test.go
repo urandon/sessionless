@@ -43,15 +43,15 @@ const (
 // These names deliberately remain in the official additive SEARCH selection.
 // HTTP/TLS and scripted SQL are controlled, never live provider or native proof.
 func TestLocalSessionWebSearchOfflineCitationsKnownEmpty(t *testing.T) {
-	runLocalSessionWebCitationOutcome(t, true, citationOutcomeKnownEmpty)
+	runLocalSessionWebCitationOutcome(t, true, citationOutcomeKnownEmpty, citationIdentityV1)
 }
 
 func TestLocalSessionWebSearchOfflineCitationsMalformedSelectedID(t *testing.T) {
-	runLocalSessionWebCitationOutcome(t, true, citationOutcomeMalformedID)
+	runLocalSessionWebCitationOutcome(t, true, citationOutcomeMalformedID, citationIdentityV1)
 }
 
 func TestLocalSessionWebSearchOfflineCitationsInventedSelectedID(t *testing.T) {
-	runLocalSessionWebCitationOutcome(t, true, citationOutcomeInventedID)
+	runLocalSessionWebCitationOutcome(t, true, citationOutcomeInventedID, citationIdentityV1)
 }
 
 // The fixed response handler, certificate and limits are installed BEFORE the

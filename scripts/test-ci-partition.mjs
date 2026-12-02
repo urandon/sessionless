@@ -74,7 +74,9 @@ const offlineSearch = [
   "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(NormalQueued|ActiveBorrow)' ./internal/ydbstore",
   "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(TwoProductive|IdentityV2Revision)' ./internal/ydbstore",
   "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(CurrentAuthority|SourceAndCallerClosure)' ./internal/ydbstore",
-  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline' -skip='^TestLocalSessionWebSearchOffline(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure)' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOfflineCitations(OriginalProducer|CurrentIdentityV2)' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOfflineCitations' -skip='^TestLocalSessionWebSearchOfflineCitations(OriginalProducer|CurrentIdentityV2)' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline' -skip='^TestLocalSessionWebSearchOffline(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure|Citations)' ./internal/ydbstore",
 ];
 const offlineSearchStepName = 'Run additive offline SEARCH connected fixtures';
 const offlineSearchOverlay = {
@@ -743,7 +745,7 @@ test('offline SEARCH overlay rejects replacement, omissions and wrong fixture ta
 });
 test('offline SEARCH selector covers the actual and future full prefix once', t => {
   const commands = recipe(original.make, 'test-search-offline').split('\n\t').filter(value => value.startsWith('go test '));
-  assert.deepEqual(commands, offlineSearch, 'five exact disjoint SEARCH commands');
+  assert.deepEqual(commands, offlineSearch, 'seven exact disjoint SEARCH commands');
   // Membership comes from the actual retained recipe, not copied selectors.
   const selected = name => selectedByCommands(commands, name);
   const expectedFamily = name => {
@@ -751,7 +753,9 @@ test('offline SEARCH selector covers the actual and future full prefix once', t 
     const suffix = name.slice('TestLocalSessionWebSearchOffline'.length);
     const groups = [['FailureTails'], ['NormalQueued', 'ActiveBorrow'], ['TwoProductive', 'IdentityV2Revision'], ['CurrentAuthority', 'SourceAndCallerClosure']];
     const index = groups.findIndex(families => families.some(prefix => suffix.startsWith(prefix)));
-    return index === -1 ? 4 : index;
+    if (index !== -1) return index;
+    if (suffix.startsWith('CitationsOriginalProducer') || suffix.startsWith('CitationsCurrentIdentityV2')) return 4;
+    return suffix.startsWith('Citations') ? 5 : 6;
   };
   for (const name of [
     'TestLocalSessionWebSearchOffline', 'TestLocalSessionWebSearchOfflineFuture',
@@ -766,13 +770,19 @@ test('offline SEARCH selector covers the actual and future full prefix once', t 
     [['NormalQueued', 'NormalQueuedFuture', 'NormalQueuedish', 'NormalQueuedActiveBorrow', 'ActiveBorrow', 'ActiveBorrowFuture', 'ActiveBorrowish', 'ActiveBorrowFailureTails'], 1],
     [['TwoProductive', 'TwoProductiveFuture', 'TwoProductiveish', 'TwoProductiveIdentityV2Revision', 'IdentityV2Revision', 'IdentityV2RevisionFuture', 'IdentityV2Revisionish', 'IdentityV2RevisionCurrentAuthority'], 2],
     [['CurrentAuthority', 'CurrentAuthorityFuture', 'CurrentAuthorityish', 'CurrentAuthorityFailureTails', 'SourceAndCallerClosure', 'SourceAndCallerClosureFuture', 'SourceAndCallerClosureish', 'SourceAndCallerClosureTwoProductive'], 3],
-    [['', 'FutureFamily', 'ish', 'FailureTail', 'NormalQueue', 'ActiveBorro', 'TwoProductiv', 'IdentityV2Revisio', 'CurrentAuthorit', 'SourceAndCallerClosur', 'PendingExpiry', 'DeniedAtExpiryBoundary', 'CitationsFuture'], 4],
+    [['CitationsOriginalProducer', 'CitationsOriginalProducerFuture', 'CitationsOriginalProducerish', 'CitationsOriginalProducerCurrentIdentityV2', 'CitationsOriginalProducerCitationsCurrentIdentityV2', 'CitationsCurrentIdentityV2', 'CitationsCurrentIdentityV2Future', 'CitationsCurrentIdentityV2ish', 'CitationsCurrentIdentityV2OriginalProducer', 'CitationsCurrentIdentityV2FailureTails'], 4],
+    [['Citations', 'CitationsFuture', 'Citationsish', 'CitationsOriginalProduce', 'CitationsCurrentIdentityV', 'CitationsFutureOriginalProducer', 'CitationsFutureCurrentIdentityV2', 'CitationsKnownEmpty', 'CitationsMalformedSelectedID', 'CitationsInventedSelectedID', 'CitationsFailureTails', 'CitationsNormalQueued'], 5],
+    [['', 'FutureFamily', 'ish', 'FailureTail', 'NormalQueue', 'ActiveBorro', 'TwoProductiv', 'IdentityV2Revisio', 'CurrentAuthorit', 'SourceAndCallerClosur', 'PendingExpiry', 'DeniedAtExpiryBoundary', 'Citation', 'CitationFuture', 'CitationOriginalProducer', 'CitationCurrentIdentityV2', 'Citatio', 'FutureCitations', 'OriginalProducer', 'CurrentIdentityV2'], 6],
+    [['FailureTailsCitationsOriginalProducer'], 0],
+    [['NormalQueuedCitationsCurrentIdentityV2', 'ActiveBorrowCitations'], 1],
+    [['TwoProductiveCitations', 'IdentityV2RevisionCitationsFuture'], 2],
+    [['CurrentAuthorityCitations', 'SourceAndCallerClosureCitationsOriginalProducer'], 3],
   ]) for (const suffix of suffixes) {
     const name = 'TestLocalSessionWebSearchOffline' + suffix;
-    assert.deepEqual(selected(name), [0, 1, 2, 3, 4].map(index => index === partition), `${name}: exact actual family, not only union`);
+    assert.deepEqual(selected(name), [0, 1, 2, 3, 4, 5, 6].map(index => index === partition), `${name}: exact actual family, not only union`);
   }
   let count = 0;
-  const populated = [0, 0, 0, 0, 0];
+  const populated = [0, 0, 0, 0, 0, 0, 0];
   function inspect(directory) {
     for (const entry of readdirSync(new URL(`../${directory}/`, import.meta.url), { withFileTypes: true })) {
       const path = `${directory}/${entry.name}`;
@@ -783,7 +793,7 @@ test('offline SEARCH selector covers the actual and future full prefix once', t 
         const name = match[1];
         const membership = selected(name);
         assert.equal(membership.filter(Boolean).length, Number(/^TestLocalSessionWebSearchOffline/.test(name)), `${path}:${name}: exact original prefix union`);
-        assert.deepEqual(membership, [0, 1, 2, 3, 4].map(index => index === expectedFamily(name)), `${path}:${name}: declared family membership`);
+        assert.deepEqual(membership, [0, 1, 2, 3, 4, 5, 6].map(index => index === expectedFamily(name)), `${path}:${name}: declared family membership`);
         if (!/^TestLocalSessionWebSearchOffline/.test(name)) continue;
         assert.equal(directory, 'internal/ydbstore', `${path}:${name} must be in the actual selected package`);
         assert.match(source, /^\/\/go:build sessionless_search_offline\n/m, `${path} explicit SEARCH tag`);
@@ -794,7 +804,7 @@ test('offline SEARCH selector covers the actual and future full prefix once', t 
   }
   for (const root of ['cmd', 'internal', 'migrations']) inspect(root);
   assert.ok(count > 0, 'actual populated SEARCH selector');
-  assert.ok(populated.every(n => n > 0), 'all five actual SEARCH partitions populated');
+  assert.ok(populated.every(n => n > 0), 'all seven actual SEARCH partitions populated');
   t.diagnostic(`actual offline SEARCH top-level test census: ${count}; partitions ${populated.join('+')}`);
 });
 function connectedSelections(name) {
@@ -1189,8 +1199,19 @@ for (const [index, command] of offlineSearch.entries()) {
 }
 mutations.push(['offline SEARCH partition order reversed', 'make', offlineSearch.join('\n\t'), [...offlineSearch].reverse().join('\n\t'), /exact additive offline SEARCH gate/]);
 mutations.push(['offline SEARCH failure-family gap', 'make', offlineSearch[0], offlineSearch[0].replace('OfflineFailureTails', 'OfflineFailureTailsKnownOnly'), /exact additive offline SEARCH gate/]);
-mutations.push(['offline SEARCH complement overlap', 'make', offlineSearch[4], offlineSearch[4].replace(/ -skip='[^']+'/, ''), /exact additive offline SEARCH gate/]);
-mutations.push(['offline SEARCH complement future gap', 'make', offlineSearch[4], offlineSearch[4].replace("|SourceAndCallerClosure)'", "|SourceAndCallerClosure|FutureFamily)'"), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH complement overlap', 'make', offlineSearch[6], offlineSearch[6].replace(/ -skip='[^']+'/, ''), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH complement future gap', 'make', offlineSearch[6], offlineSearch[6].replace("|Citations)'", "|Citations|FutureFamily)'"), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH citation complement overlap', 'make', offlineSearch[5], offlineSearch[5].replace(/ -skip='[^']+'/, ''), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH citation complement future gap', 'make', offlineSearch[5], offlineSearch[5].replace("|CurrentIdentityV2)'", "|CurrentIdentityV2|Future)'"), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH citation complement narrowed to current leaves', 'make', offlineSearch[5], offlineSearch[5].replace("-run='^TestLocalSessionWebSearchOfflineCitations'", "-run='^TestLocalSessionWebSearchOfflineCitations(KnownEmpty|MalformedSelectedID|InventedSelectedID)$'"), /exact additive offline SEARCH gate/]);
+for (const family of ['OriginalProducer', 'CurrentIdentityV2']) {
+  const complement = offlineSearch[5];
+  const retained = family === 'OriginalProducer' ? 'CurrentIdentityV2' : 'OriginalProducer';
+  mutations.push([`offline SEARCH citation complement overlaps ${family}`, 'make', complement,
+    complement.replace('(OriginalProducer|CurrentIdentityV2)', `(${retained})`), /exact additive offline SEARCH gate/]);
+  mutations.push([`offline SEARCH loses complete citation ${family} family`, 'make', offlineSearch[4],
+    offlineSearch[4].replace(family, family + 'KnownOnly'), /exact additive offline SEARCH gate/]);
+}
 for (const [index, command] of offlineSearch.entries()) {
   mutations.push([`offline SEARCH partition ${index + 1} prefix narrowed to exact name`, 'make', command,
     command.replace(/-run='([^']+)'/, (_, selector) => `-run='${selector}$'`), /exact additive offline SEARCH gate/]);
@@ -1199,12 +1220,12 @@ for (const [index, command] of offlineSearch.entries()) {
       `${command}\n\t${offlineSearch[index + 1]}`, `${offlineSearch[index + 1]}\n\t${command}`, /exact additive offline SEARCH gate/]);
   }
 }
-const searchExcludedFamilies = ['FailureTails', 'NormalQueued', 'ActiveBorrow', 'TwoProductive', 'IdentityV2Revision', 'CurrentAuthority', 'SourceAndCallerClosure'];
+const searchExcludedFamilies = ['FailureTails', 'NormalQueued', 'ActiveBorrow', 'TwoProductive', 'IdentityV2Revision', 'CurrentAuthority', 'SourceAndCallerClosure', 'Citations'];
 for (const family of searchExcludedFamilies) {
-  const complement = offlineSearch[4];
+  const complement = offlineSearch[6];
   mutations.push([`offline SEARCH complement overlaps ${family}`, 'make', complement,
     complement.replace(searchExcludedFamilies.join('|'), searchExcludedFamilies.filter(value => value !== family).join('|')), /exact additive offline SEARCH gate/]);
-  const index = family === 'FailureTails' ? 0 : ['NormalQueued', 'ActiveBorrow'].includes(family) ? 1 : ['TwoProductive', 'IdentityV2Revision'].includes(family) ? 2 : 3;
+  const index = family === 'FailureTails' ? 0 : ['NormalQueued', 'ActiveBorrow'].includes(family) ? 1 : ['TwoProductive', 'IdentityV2Revision'].includes(family) ? 2 : family === 'Citations' ? 4 : 3;
   const command = offlineSearch[index];
   mutations.push([`offline SEARCH loses complete ${family} family`, 'make', command,
     command.replace(family, family + 'KnownOnly'), /exact additive offline SEARCH gate/]);

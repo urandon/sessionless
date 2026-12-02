@@ -319,24 +319,36 @@ selections and unchanged MCP gate.
 The SEARCH target checks three fixed overlay destinations are absent, including
 dangling symlinks, checks formatting of the three explicitly search-tagged test-support
 sources, and builds the normal loopback/session/worker packages with no overlay
-or tags before two sequential uncached executions. The first selects the complete
-`^TestLocalSessionWebSearchOfflineFailureTails` family. The second selects the
-complete `^TestLocalSessionWebSearchOffline` prefix, excluding exactly that
-failure family. These are disjoint and together include every current and future
+or tags before five sequential uncached executions. The first retains the complete
+`^TestLocalSessionWebSearchOfflineFailureTails` family unchanged. The next three
+select the complete `^TestLocalSessionWebSearchOffline` families
+`(NormalQueued|ActiveBorrow)`, `(TwoProductive|IdentityV2Revision)` and
+`(CurrentAuthority|SourceAndCallerClosure)`, in that order. The fifth selects the
+complete original `^TestLocalSessionWebSearchOffline` prefix while excluding
+exactly `(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure)`
+under that same prefix. These are disjoint and together include every current and future
 original-prefix test and subtest exactly once; no scenario or assertion is
-shortened. Both executions retain race detection, count1, shuffle194195, the
+shortened. Each family uses a prefix, not an enumerated leaf or end-anchored
+current test name; new families remain in the complement. All five executions
+retain race detection, count1, shuffle194195, the
 five-minute per-binary limit and the fixed additive-only overlay. Separate
 recipe lines stop before the next execution on failure, including under
 `make -j`. They must not select a RED-only
 production mutation, omit failure families or introduce a real service.
-The policy checks the actual and future prefix corpus, exact target map and
+The policy derives selectors from the actual Make recipes and checks exact
+family membership and the union against the recursive full-root corpus and
+adversarial future names. All five partitions must be populated. It retains
+the exact target map and
 guard/order/ignored-failure mutations. Source checks are not whole-loop proof.
 
-The two test-execution ceilings now sum to ten minutes, rather than the old
-single five-minute ceiling, plus normal-build, two binary initializations and
-setup costs. This explicitly adds an initialization and resource allowance;
-it does not preserve the old aggregate resource ceiling or widen either binary
-limit. Package state is not shared across the executions.
+The five test-execution ceilings now sum to twenty-five minutes rather than
+the previous two-command ten-minute ceiling, plus normal-build, five binary
+initializations and setup costs. This explicitly adds three initializations
+and fifteen minutes of theoretical test allowance; it does not preserve the old
+aggregate resource ceiling or widen any five-minute binary limit. Package
+state is not shared across executions. The separate `go-search` job remains
+bounded to thirty minutes, including checkout, cache checks, Go setup,
+compilation and initialization; the twenty-five-minute sum does not prove fit.
 All eleven original jobs, their original predecessors, cache controls and job
 timeouts are preserved; the new jobs are additional required predecessors for
 YDB, isolated security, local stand, Terraform and directly for images.
@@ -345,7 +357,12 @@ all six Go verification jobs fit their thirty minutes, including action setup
 and compilation. The previous run's late command timeout after Terminal, and
 SEARCH cancellation after a long ordinary local tail, show cumulative scheduling
 pressure, not a demonstrated leaf hang or flake. Splitting those schedules does
-not itself qualify the new jobs' actual runtime.
+not itself qualify the new jobs' actual runtime. A subsequent Linux run's
+five-minute SEARCH-complement timeout naming a recently started ActiveBorrow
+test is likewise cumulative-binary evidence, not proof of a stuck leaf. Local
+measurements of the unchanged semantic families inform this five-way partition
+only; neither those timings nor their sums qualify the candidate or Linux CI.
+Fresh complete target execution and current exact-head CI must establish fit.
 The theoretical runtime and SEARCH ceilings do not prove fit. Historical
 job timings, estimated headroom and the sum of separate focused tests are
 planning evidence, not qualification. Controlled SEARCH transport/identity/SQL evidence

@@ -457,7 +457,14 @@ func (s *LocalSearchWebSeed) Empty() bool {
 
 func NewLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string) *LocalSearchWebSeed {
 	t.Helper()
-	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, nil)
+	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, nil, LocalSearchFixtureOwnerOriginal)
+}
+
+// NewLocalSearchWebSeedForOwner starts a separate empty Web/Source pipeline;
+// the closed actor choice is applied before intake, never to accepted DATA.
+func NewLocalSearchWebSeedForOwner(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string, owner LocalSearchFixtureOwner) *LocalSearchWebSeed {
+	t.Helper()
+	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, nil, owner)
 }
 
 func NewLocalSearchWebSeedWithIdentityV2(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string, provider domain.IdentityProvider) *LocalSearchWebSeed {
@@ -469,15 +476,18 @@ func NewLocalSearchWebSeedWithIdentityV2(t *testing.T, endpoint string, grantExp
 	if mode.Validate() != nil {
 		t.Fatal("invalid V2 SEARCH fixture binding")
 	}
-	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, mode)
+	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, mode, LocalSearchFixtureOwnerOriginal)
 }
 
-func newLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string, mode *WebIdentityReadModeV2) *LocalSearchWebSeed {
+func newLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string, mode *WebIdentityReadModeV2, owner LocalSearchFixtureOwner) *LocalSearchWebSeed {
 	t.Helper()
-	installation := NewLocalSearchSourceFixture(t, endpoint, grantExpiry, instructionVersion)
+	installation := newLocalSearchSourceFixture(t, endpoint, grantExpiry, instructionVersion, owner)
 	original, p := installation.installation, installation.Receipt.Profile
 	at := original.sql.at
 	scope := domain.AttemptExecutionSourceScopeV1{TenantID: p.Locator.TenantID, OwnerUserID: p.Locator.OwnerUserID, SessionID: "session-web-search"}
+	if owner == LocalSearchFixtureOwnerOther {
+		scope.SessionID = "session-web-search-other-owner"
+	}
 	rated := &ratedSQLFixture{rows: make(map[string][]driver.Value), slots: make(map[uint32][]driver.Value)}
 	graph := &managedAdmissionGraphFixture{canonicalBudgetFixture: &canonicalBudgetFixture{ratedSQLFixture: rated, at: at}}
 	script := &ownedFinalScript{managedAdmissionGraphFixture: graph}

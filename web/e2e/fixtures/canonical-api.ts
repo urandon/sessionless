@@ -43,7 +43,10 @@ export class CanonicalApiFixture {
   #messageCreated = false;
   #uploadGate?: PendingGate;
 
-  constructor(page: Page) {
+  constructor(
+    page: Page,
+    private readonly sessionKey = sessionId,
+  ) {
     this.#page = page;
   }
 
@@ -263,14 +266,14 @@ export class CanonicalApiFixture {
       });
     }
 
-    if (path === `/api/web/v1/sessions/${sessionId}` && method === 'GET') {
+    if (path === `/api/web/v1/sessions/${this.sessionKey}` && method === 'GET') {
       return this.#json(route, this.#session(), 200, {
         ETag: '"session-v1"',
         'X-Sessionless-Poll-After-Ms': '500',
       });
     }
 
-    if (path === `/api/web/v1/sessions/${sessionId}/events` && method === 'GET') {
+    if (path === `/api/web/v1/sessions/${this.sessionKey}/events` && method === 'GET') {
       const after = Number(url.searchParams.get('after_sequence') ?? 0);
       const items = this.emptyHistory
         ? []
@@ -285,7 +288,7 @@ export class CanonicalApiFixture {
       });
     }
 
-    if (path === `/api/web/v1/sessions/${sessionId}/runs` && method === 'GET') {
+    if (path === `/api/web/v1/sessions/${this.sessionKey}/runs` && method === 'GET') {
       const items = this.#messageCreated ? [this.#run('run-new', 'event-3')] : [];
       return this.#json(route, { items }, 200, {
         ETag: this.#messageCreated ? '"runs-v2"' : '"runs-v1"',
@@ -293,7 +296,7 @@ export class CanonicalApiFixture {
       });
     }
 
-    if (path === `/api/web/v1/sessions/${sessionId}/compute` && method === 'GET') {
+    if (path === `/api/web/v1/sessions/${this.sessionKey}/compute` && method === 'GET') {
       return this.#json(route, {
         availability: 'ready',
         connection: {
@@ -306,7 +309,7 @@ export class CanonicalApiFixture {
       });
     }
 
-    if (path === `/api/web/v1/sessions/${sessionId}/archive` && method === 'POST') {
+    if (path === `/api/web/v1/sessions/${this.sessionKey}/archive` && method === 'POST') {
       const body = captured.body as { archived?: boolean } | undefined;
       this.sessionStatus = body?.archived ? 'archived' : 'active';
       return this.#json(route, this.#session());
@@ -335,10 +338,10 @@ export class CanonicalApiFixture {
       });
     }
 
-    if (path === `/api/web/v1/sessions/${sessionId}/messages` && method === 'POST') {
+    if (path === `/api/web/v1/sessions/${this.sessionKey}/messages` && method === 'POST') {
       this.#messageCreated = true;
       return this.#json(route, {
-        session_id: sessionId,
+        session_id: this.sessionKey,
         event_id: 'event-3',
         sequence: 3,
         run_id: 'run-new',
@@ -420,7 +423,7 @@ export class CanonicalApiFixture {
 
   #session(): Record<string, unknown> {
     return {
-      session_id: sessionId,
+      session_id: this.sessionKey,
       status: this.sessionStatus,
       title: 'Launch planning',
       preview: 'What should we ship next?',
@@ -472,7 +475,7 @@ export class CanonicalApiFixture {
   #run(runId: string, triggerEventId: string): Record<string, unknown> {
     return {
       run_id: runId,
-      session_id: sessionId,
+      session_id: this.sessionKey,
       trigger_event_id: triggerEventId,
       subscription_connection_id: 'connection-one',
       provider: 'fixture-ai',

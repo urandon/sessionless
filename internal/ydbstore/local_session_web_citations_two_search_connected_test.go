@@ -372,7 +372,7 @@ func assertTwoSearchCitationFrontier(t *testing.T, ctx context.Context, seed *yd
 func assertTwoSearchCitationPublicHistory(t *testing.T, ctx context.Context, h http.Handler, seed *ydbstore.LocalSearchWebSeed, m *ydbstore.LocalSearchManagerSeed, blobs *searchLoopBlobs, cookie, csrf *http.Cookie, message domain.CitedAssistantMessageV2, final ydbstore.LocalTerminalCompletionSnapshot) {
 	t.Helper()
 	stats, puts, deletes, absences := m.Stats(), blobs.putCalls.Load(), blobs.deletes, blobs.absences
-	path := "/api/web/v1/sessions/" + string(seed.Session) + "/events?limit=10"
+	path := "/api/web/v1/sessions/" + string(seed.Session) + "/events?limit=100"
 	history := twoSearchCitationBFFRequest(ctx, h, http.MethodGet, path, "", cookie, csrf)
 	var page webcontract.Page[webcontract.SessionEvent]
 	if history.Code != http.StatusOK || json.Unmarshal(history.Body.Bytes(), &page) != nil || len(page.Items) != 6 || page.NextCursor != "" {
@@ -419,7 +419,7 @@ func assertTwoSearchCitationPublicHistory(t *testing.T, ctx context.Context, h h
 	if logout.Code != http.StatusNoContent {
 		t.Fatal("synthetic browser logout", logout.Code)
 	}
-	stale := twoSearchCitationBFFRequest(ctx, h, http.MethodGet, path, "", cookie, csrf)
+	stale := twoSearchCitationBFFRequest(ctx, h, http.MethodGet, path+"&after_sequence=6", "", cookie, csrf)
 	if stale.Code != http.StatusUnauthorized {
 		t.Fatal("revoked browser session read produced citation history", stale.Code)
 	}
@@ -434,6 +434,7 @@ func assertTwoSearchCitationPublicHistory(t *testing.T, ctx context.Context, h h
 	if ctx.Err() != nil || m.Stats() != stats || blobs.putCalls.Load() != puts || blobs.deletes != deletes || blobs.absences != absences || !reflect.DeepEqual(final, m.TerminalSnapshot(t)) {
 		t.Fatal("public read/refresh/re-login changed execution/canonical state or exhausted scenario", ctx.Err())
 	}
+	exportProducedCitationBrowserBundle(t, history, refreshed, stale)
 }
 
 func assertTwoSearchCitationRedelivery(t *testing.T, ctx context.Context, runtime *worker.LocalRuntime, seed *ydbstore.LocalSearchWebSeed, m *ydbstore.LocalSearchManagerSeed, blobs *searchLoopBlobs, model *twoSearchCitationModelPeer, search *searchLoopPeer, secrets *searchLoopSecrets, q, wakes *localManagerQueue, retry *error, reservations []domain.AttemptOperationReservationV1, observations []domain.AttemptOperationObservationV1, final ydbstore.LocalTerminalCompletionSnapshot) {

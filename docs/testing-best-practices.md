@@ -345,8 +345,8 @@ The policy derives selectors from the actual Make recipes and checks exact
 family membership and the union against the recursive full-root corpus and
 adversarial future names, including citation prefix-alone, future, near-miss,
 singular `Citation` and overlapping-looking suffixes. All seven partitions must
-be populated. The current top-level census is eighteen, distributed
-`1/3/2/2/2/5/3`; this is not a per-leaf selector list. The policy retains
+be populated. The current top-level census is nineteen, distributed
+`1/3/2/2/2/6/3`; this is not a per-leaf selector list. The policy retains
 the exact target map and
 guard/order/ignored-failure mutations. Source checks are not whole-loop proof.
 
@@ -413,8 +413,8 @@ changed graph.
 A reviewed push whose HEAD commit message starts with `ci(cold-go): ` requests
 explicit cold Go build/module-cache qualification. GitHub's `startsWith` is
 case-insensitive; a quoted prefix later in a PR/merge-message body does not
-trigger it. All nine host-Go jobs (`verify`, `go-local`, `go-connected`,
-`go-connected-remainder`, `go-search`, `go-runtime`, `ydb`,
+trigger it. All ten host-Go jobs (`verify`, `go-local`, `go-connected`,
+`go-connected-remainder`, `go-search`, `go-runtime`, `web-browser`, `ydb`,
 `ydb-security-isolated`, `local-stand`) disable setup-go cache restore and
 post-save for that intent. Immediately after checkout, before setup-go or any
 other Go/repository command, each job proves its configured repository

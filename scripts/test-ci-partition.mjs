@@ -23,7 +23,7 @@ const words = (value) => orderedWords(value).sort();
 const ciCoreBasePrerequisites = '$(subst test-ordinary,test-ordinary-ci-base,$(CI_CORE_CHECKS))';
 const coldGoPrefix = 'ci(cold-go): ';
 const coldGoPredicate = "startsWith(github.event.head_commit.message, 'ci(cold-go): ')";
-const goJobs = ['verify', 'go-local', 'go-connected', 'go-connected-remainder', 'go-search', 'go-runtime', 'ydb', 'ydb-security-isolated', 'local-stand'];
+const goJobs = ['verify', 'go-local', 'go-connected', 'go-connected-remainder', 'go-search', 'go-runtime', 'web-browser', 'ydb', 'ydb-security-isolated', 'local-stand'];
 const goPredecessors = ['verify', 'go-connected', 'go-local', 'go-runtime', 'go-connected-remainder', 'go-search'];
 const pinnedGo = `uses: actions/setup-go@v6
         with:
@@ -212,7 +212,7 @@ function verify({ make, ci, release }) {
   assert.equal(step(connected, 'Checkout mirrored commit'), 'uses: actions/checkout@v6', 'exact connected checkout');
   const actualGoJobs = [...ci.split('\njobs:\n')[1].matchAll(/^  ([\w-]+):\n/gm)]
     .map(match => match[1]).filter(name => /uses: actions\/setup-go@/.test(job(ci, name)));
-  assert.deepEqual(actualGoJobs, goJobs, 'all nine host Go jobs have the cold-cache contract');
+  assert.deepEqual(actualGoJobs, goJobs, 'all ten host Go jobs have the cold-cache contract');
   for (const name of goJobs) {
     const value = job(ci, name);
     assert.equal(step(value, 'Set up pinned Go'), pinnedGo, `${name} exact cold Go cache control`);
@@ -299,6 +299,12 @@ function verify({ make, ci, release }) {
   assert.equal([...ci.matchAll(/\bmake test-mcp-offline\b/g)].length, 1, 'no alternate or duplicate CI MCP invocation');
   assert.equal(step(search, offlineSearchStepName), 'run: make test-search-offline', 'required complete CI offline SEARCH invocation');
   assert.equal([...ci.matchAll(/\bmake test-search-offline\b/g)].length, 1, 'one required CI offline SEARCH execution');
+  const browser = job(ci, 'web-browser');
+  assert.match(browser, /^    timeout-minutes: 20$/m, 'unchanged browser job bound');
+  assert.equal(step(browser, 'Run browser and accessibility fixtures'), 'run: make web-browser-test');
+  assert.equal(step(browser, 'Render citations from the offline SEARCH producer'),
+    'run: make web-produced-citations-test', 'required produced-citation browser invocation');
+  assert.equal([...ci.matchAll(/\bmake web-produced-citations-test\b/g)].length, 1, 'one required produced-citation browser invocation');
   assert.equal([...ci.matchAll(/\bmake ci-core-base\b/g)].length, 1, 'one complete CI core invocation');
   const offlineName = 'Run offline worker and egress security contracts';
   assert.equal(step(security, offlineName),
@@ -311,7 +317,7 @@ function verify({ make, ci, release }) {
   assert.ok(needs, 'explicit image prerequisites');
   assert.deepEqual([...needs[1].matchAll(/- ([\w-]+)/g)].map((m) => m[1]).sort(),
     words('verify go-connected go-local go-runtime go-connected-remainder go-search ydb ydb-security-isolated local-stand terraform cloudflare-edge web-browser'));
-  for (const name of [...goPredecessors, 'ydb', 'ydb-security-isolated', 'local-stand', 'terraform', 'images']) {
+  for (const name of [...goPredecessors, 'web-browser', 'ydb', 'ydb-security-isolated', 'local-stand', 'terraform', 'images']) {
     const value = job(ci, name);
     assert.doesNotMatch(value, /^    (?:if|continue-on-error):/m, `${name} cannot bypass job failure`);
     assert.doesNotMatch(value, /^        continue-on-error:/m, `${name} cannot ignore step failure`);
@@ -574,6 +580,20 @@ test('CI remainder commands retain complete coverage and sequential failure boun
   ]) {
     assert.notEqual(changed, normal, 'effective remainder mutation');
     assert.throws(() => verify({ ...original, make: original.make.replace(before, `test-connected-remainder-ci: prepare\n\t${changed}`) }), /exact CI remainder connected partition/);
+  }
+});
+
+test('produced-citation browser execution cannot be omitted or made advisory', () => {
+  const step = '      - name: Render citations from the offline SEARCH producer\n        run: make web-produced-citations-test\n';
+  for (const replacement of [
+    '',
+    step.replace('        run:', '        if: false\n        run:'),
+    step.replace('        run:', '        continue-on-error: true\n        run:'),
+    step.replace('web-produced-citations-test', 'web-produced-citations-test || true'),
+  ]) {
+    const ci = original.ci.replace(step, replacement);
+    assert.notEqual(ci, original.ci, 'effective browser policy mutation');
+    assert.throws(() => verify({ ...original, ci }), /produced-citation browser invocation|unique Render citations/);
   }
 });
 

@@ -25,7 +25,8 @@ module "foundation" {
   queue_visibility_timeout_seconds = var.queue_visibility_timeout_seconds
   queue_retention_seconds          = var.queue_retention_seconds
   queue_max_receive_count          = var.queue_max_receive_count
-  log_retention                    = var.log_retention
+  runtime_log_group_id             = var.runtime_log_group_id
+  runtime_log_folder_id            = var.runtime_log_folder_id
   deletion_protection              = var.deletion_protection
   github_oidc_audience             = var.github_oidc_audience
   github_oidc_subject              = var.github_oidc_subject
@@ -70,6 +71,7 @@ module "runtime" {
   scheduler_ymq_secret_id         = module.foundation.scheduler_ymq_secret_id
   scheduler_ymq_secret_version_id = module.foundation.scheduler_ymq_secret_version_id
   log_group_id                    = module.foundation.log_group_id
+  log_folder_id                   = module.foundation.log_folder_id
   labels                          = local.labels
   control_memory_mb               = var.control_memory_mb
   worker_memory_mb                = var.worker_memory_mb
@@ -92,6 +94,7 @@ module "edge" {
   stable_slot                = var.stable_slot
   canary_weight              = var.canary_weight
   log_group_id               = module.foundation.log_group_id
+  log_folder_id              = module.foundation.log_folder_id
   deletion_protection        = var.deletion_protection
   labels                     = local.labels
 }
@@ -116,7 +119,9 @@ module "web" {
   scheduler_ymq_secret_id             = module.foundation.scheduler_ymq_secret_id
   scheduler_ymq_secret_version_id     = module.foundation.scheduler_ymq_secret_version_id
   telegram_oidc_client_id             = var.telegram_oidc_client_id
-  login_provider                      = var.web_login_provider
+  login_providers                     = var.web_login_providers
+  identity_version                    = var.web_identity_version
+  identity_sensitive_operations       = var.web_identity_sensitive_operations
   yandex_login_client_id              = var.yandex_login_client_id
   allowed_mcp_servers                 = var.web_allowed_mcp_servers
   max_upload_bytes                    = var.web_max_upload_bytes
@@ -124,6 +129,7 @@ module "web" {
   concurrency                         = var.web_concurrency
   execution_timeout                   = var.web_execution_timeout
   log_group_id                        = module.foundation.log_group_id
+  log_folder_id                       = module.foundation.log_folder_id
   deletion_protection                 = var.deletion_protection
   labels                              = local.labels
 }
@@ -138,6 +144,10 @@ resource "terraform_data" "external_guardrails" {
     precondition {
       condition     = length(trimspace(var.billing_account_id)) > 0 && length(trimspace(var.budget_id)) > 0
       error_message = "A folder-scoped Billing Budget must be created and verified before the environment can be applied."
+    }
+    precondition {
+      condition     = var.runtime_log_folder_id == null || var.runtime_log_folder_id == module.foundation.folder_id
+      error_message = "runtime_log_folder_id must be this deployment's exact folder_id, not a different folder or an implicit default."
     }
   }
 }

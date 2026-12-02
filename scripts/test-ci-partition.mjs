@@ -23,8 +23,8 @@ const words = (value) => orderedWords(value).sort();
 const ciCoreBasePrerequisites = '$(subst test-ordinary,test-ordinary-ci-base,$(CI_CORE_CHECKS))';
 const coldGoPrefix = 'ci(cold-go): ';
 const coldGoPredicate = "startsWith(github.event.head_commit.message, 'ci(cold-go): ')";
-const goJobs = ['verify', 'go-local', 'go-connected', 'go-runtime', 'ydb', 'ydb-security-isolated', 'local-stand'];
-const goPredecessors = ['verify', 'go-connected', 'go-local', 'go-runtime'];
+const goJobs = ['verify', 'go-local', 'go-connected', 'go-connected-remainder', 'go-search', 'go-runtime', 'ydb', 'ydb-security-isolated', 'local-stand'];
+const goPredecessors = ['verify', 'go-connected', 'go-local', 'go-runtime', 'go-connected-remainder', 'go-search'];
 const pinnedGo = `uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -44,10 +44,12 @@ for cache_dir in "$GOCACHE" "$GOMODCACHE"; do
   fi
 done`;
 const coldGoStep = `if: "${coldGoPredicate}"\n        shell: bash\n        run: |\n${coldGoShell.split('\n').map(line => `          ${line}`).join('\n')}`;
-const connectedTerminal = "go test -race -count=1 -timeout=15m -run='^TestLocalSession(Terminal|Worker)' $(GO_PACKAGE_PATTERNS)";
-const connectedOther = "go test -race -count=1 -timeout=15m -run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker)' $(GO_PACKAGE_PATTERNS)";
-const connectedCiTerminal = "go test -race -count=1 -timeout=15m -run='^TestLocalSessionTerminal' $(GO_PACKAGE_PATTERNS)";
+const connectedTerminal = "go test -race -count=1 -timeout=15m -run='^TestLocalSessionTerminal' $(GO_PACKAGE_PATTERNS)";
+const connectedOther = "go test -race -count=1 -timeout=15m -run='^TestLocalSession' -skip='^TestLocalSession(Terminal|Worker|Credentialed)' $(GO_PACKAGE_PATTERNS)";
+const connectedCredentialed = "go test -race -count=1 -timeout=15m -run='^TestLocalSessionCredentialed' $(GO_PACKAGE_PATTERNS)";
 const connectedWorker = "go test -race -count=1 -timeout=15m -run='^TestLocalSessionWorker' $(GO_PACKAGE_PATTERNS)";
+const connectedNormal = [connectedTerminal, connectedWorker, connectedCredentialed, connectedOther];
+const remainderStepName = 'Run connected credentialed and remainder tests over all packages';
 const ordinary = [
   "go test -race -count=1 -timeout=15m -skip='^(TestLocal|TestOwned|TestPrivate)' $(GO_PACKAGE_PATTERNS)",
   "go test -race -count=1 -timeout=15m -run='^(TestOwned|TestPrivate)' $(GO_PACKAGE_PATTERNS)",
@@ -67,7 +69,13 @@ const offlineMcp = [
   "go test -race -count=1 -shuffle=190351 -timeout=5m -tags=sessionless_mcp_offline -overlay=test/mcp-offline-overlay.json -run='^TestLocalSessionCredentialedMCPOfflineWebUnknownMCPFailure' ./internal/ydbstore",
   "go test -race -count=1 -shuffle=190351 -timeout=5m -tags=sessionless_mcp_offline -overlay=test/mcp-offline-overlay.json -run='^TestLocalSessionCredentialedMCPOffline' -skip='^TestLocalSessionCredentialedMCPOfflineWeb(KnownServiceError|ModelAfterMCPFailure|UnknownMCPFailure)' ./internal/ydbstore",
 ];
-const offlineSearch = "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline' ./internal/ydbstore";
+const offlineSearch = [
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOfflineFailureTails' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(NormalQueued|ActiveBorrow)' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(TwoProductive|IdentityV2Revision)' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(CurrentAuthority|SourceAndCallerClosure)' ./internal/ydbstore",
+  "go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline' -skip='^TestLocalSessionWebSearchOffline(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure)' ./internal/ydbstore",
+];
 const offlineSearchStepName = 'Run additive offline SEARCH connected fixtures';
 const offlineSearchOverlay = {
   Replace: {
@@ -80,10 +88,15 @@ const offlineSearchRecipe = [
   ...Object.keys(offlineSearchOverlay.Replace).map(path => `test ! -e ${path} && test ! -L ${path}`),
   'search_fixture_format=$$(gofmt -l internal/localloopback/testdata/search_offline_fixture.go.txt internal/providerloopsession/testdata/search_offline_fixture.go.txt internal/worker/testdata/search_offline_fixture.go.txt) && test -z "$$search_fixture_format"',
   'go build -overlay= -tags= ./internal/localloopback ./internal/providerloopsession ./internal/worker',
-  offlineSearch,
+  ...offlineSearch,
 ];
 const generationStepName = 'Prove attached resource generation CAS and exact uint64 persistence';
 const localRuntimeStepName = 'Prove local Web runtime and two-message trigger batch';
+const consentIdentityStepName = 'Prove V2 consent identity at reservation and before-send';
+const consentIdentityGateRecipe = [
+  '@test "$(GITHUB_ACTIONS)" = true || { echo \'requires disposable GitHub CI\'; exit 1; }',
+  "SESSIONLESS_OWNED_CURRENT_YDB_GATE=1 SESSIONLESS_OWNED_CURRENT_YDB_DISPOSABLE=1 go test -v -race -count=3 -shuffle=on -timeout=5m -tags=ydbintegration -run '^TestWebSearchConsentIdentityV2YDB' ./internal/ydbstore",
+].join('\n\t');
 const localRuntimeGateRecipe = [
   '@test "$(GITHUB_ACTIONS)" = true || { echo \'requires disposable GitHub CI\'; exit 1; }',
   'SESSIONLESS_LOCAL_RUNTIME_YDB_GATE=1 SESSIONLESS_LOCAL_RUNTIME_YDB_DISPOSABLE=1 \\\n\t\tgo test -v -race -count=3 -shuffle=on -timeout=5m -tags=ydbintegration \\\n\t\t-run \'^TestLocalRuntimeYDB\' ./test/ydbintegration',
@@ -146,14 +159,16 @@ function verify({ make, ci, release }) {
   assert.deepEqual(target(make, 'test-ordinary-ci-failure-source'), ['prepare'], 'CI failure/source preparation');
   assert.deepEqual(target(make, 'test-connected'), ['prepare'], 'connected preparation');
   assert.deepEqual(target(make, 'test-connected-ci'), ['prepare'], 'CI connected preparation');
+  assert.deepEqual(target(make, 'test-connected-remainder-ci'), ['prepare'], 'CI remainder preparation');
   assert.deepEqual(target(make, 'test-connected-worker-ci'), ['prepare'], 'CI worker preparation');
   assert.deepEqual(assignment(make, 'GO_PACKAGE_PATTERNS'), words('./cmd/... ./internal/... ./migrations/...'), 'complete Go corpus');
   assert.equal(recipe(make, 'test-ordinary'), ordinary.join('\n\t'), 'exact sequential ordinary partition');
   assert.equal(recipe(make, 'test-ordinary-ci-base'), ordinary.slice(0, 3).join('\n\t'), 'exact CI base partition');
   assert.equal(recipe(make, 'test-ordinary-ci-tail'), ordinaryRetainedTail.join('\n\t'), 'exact CI tail partition');
   assert.equal(recipe(make, 'test-ordinary-ci-failure-source'), ordinaryTail[1], 'exact CI tail partition');
-  assert.equal(recipe(make, 'test-connected'), `${connectedTerminal}\n\t${connectedOther}\n\t$(MAKE) test-mcp-offline\n\t$(MAKE) test-search-offline`, 'exact sequential connected partition');
-  assert.equal(recipe(make, 'test-connected-ci'), `${connectedCiTerminal}\n\t${connectedOther}`, 'exact CI normal connected partition');
+  assert.equal(recipe(make, 'test-connected'), `${connectedNormal.join('\n\t')}\n\t$(MAKE) test-mcp-offline\n\t$(MAKE) test-search-offline`, 'exact sequential connected partition');
+  assert.equal(recipe(make, 'test-connected-ci'), connectedTerminal, 'exact CI normal connected partition');
+  assert.equal(recipe(make, 'test-connected-remainder-ci'), `${connectedCredentialed}\n\t${connectedOther}`, 'exact CI remainder connected partition');
   assert.equal(recipe(make, 'test-connected-worker-ci'), connectedWorker, 'exact CI worker connected partition');
   assert.deepEqual(target(make, 'test-mcp-offline'), ['prepare'], 'offline MCP preparation');
   assert.equal(recipe(make, 'test-mcp-offline'), [
@@ -165,6 +180,9 @@ function verify({ make, ci, release }) {
   ].join('\n\t'), 'exact additive offline MCP gate');
   assert.deepEqual(target(make, 'test-search-offline'), ['prepare'], 'offline SEARCH preparation');
   const phonyTargets = [...make.matchAll(/^\.PHONY:([^\n]*)$/gm)].flatMap(match => orderedWords(match[1]));
+  for (const name of ['test-connected', 'test-connected-ci', 'test-connected-worker-ci', 'test-connected-remainder-ci']) {
+    assert.equal(phonyTargets.filter(value => value === name).length, 1, `${name} is always executed`);
+  }
   assert.equal(phonyTargets.filter(name => name === 'test-search-offline').length, 1, 'offline SEARCH is always executed');
   assert.equal(recipe(make, 'test-search-offline'), offlineSearchRecipe.join('\n\t'), 'exact additive offline SEARCH gate');
   assert.deepEqual(target(make, 'attached-worker-security-gate'),
@@ -174,9 +192,13 @@ function verify({ make, ci, release }) {
   const connected = job(ci, 'go-connected');
   const local = job(ci, 'go-local');
   const runtime = job(ci, 'go-runtime');
+  const search = job(ci, 'go-search');
+  const remainder = job(ci, 'go-connected-remainder');
   const security = job(ci, 'ydb-security-isolated');
   assert.deepEqual([...ci.split('\njobs:\n')[1].matchAll(/^  ([\w-]+):\n/gm)].map(match => match[1]),
-    ['verify', 'go-local', 'go-connected', 'go-runtime', 'web-browser', 'ydb', 'ydb-security-isolated', 'local-stand', 'terraform', 'cloudflare-edge', 'images'], 'eleven required jobs');
+    ['verify', 'go-local', 'go-connected', 'go-connected-remainder', 'go-search', 'go-runtime', 'web-browser', 'ydb', 'ydb-security-isolated', 'local-stand', 'terraform', 'cloudflare-edge', 'images'], 'thirteen required jobs');
+  const jobNames = [...ci.matchAll(/^    name: (.+)$/gm)].map(match => match[1]);
+  assert.equal(new Set(jobNames).size, 13, 'unique required job display names');
   assert.match(core, /^    timeout-minutes: 30$/m);
   assert.doesNotMatch(core, /^    (?:needs|permissions|env):/m, 'core base is parallel, inherits read-only policy');
   assert.match(connected, /^    timeout-minutes: 30$/m, 'connected 30-minute bound');
@@ -188,7 +210,7 @@ function verify({ make, ci, release }) {
   assert.equal(step(connected, 'Checkout mirrored commit'), 'uses: actions/checkout@v6', 'exact connected checkout');
   const actualGoJobs = [...ci.split('\njobs:\n')[1].matchAll(/^  ([\w-]+):\n/gm)]
     .map(match => match[1]).filter(name => /uses: actions\/setup-go@/.test(job(ci, name)));
-  assert.deepEqual(actualGoJobs, goJobs, 'all seven host Go jobs have the cold-cache contract');
+  assert.deepEqual(actualGoJobs, goJobs, 'all nine host Go jobs have the cold-cache contract');
   for (const name of goJobs) {
     const value = job(ci, name);
     assert.equal(step(value, 'Set up pinned Go'), pinnedGo, `${name} exact cold Go cache control`);
@@ -199,6 +221,19 @@ function verify({ make, ci, release }) {
   }
   assert.equal(step(connected, 'Run connected-session tests over all packages'), 'run: make test-connected-ci', 'complete connected invocation');
   assert.equal([...connected.matchAll(/^      - name:/gm)].length, 4, 'bounded connected steps');
+  for (const [name, value, display, stepName, command] of [
+    ['go-connected-remainder', remainder, 'Go connected credentialed and remainder verification', remainderStepName, 'test-connected-remainder-ci'],
+    ['go-search', search, 'Go additive offline SEARCH verification', offlineSearchStepName, 'test-search-offline'],
+  ]) {
+    assert.match(value, new RegExp(`^    name: ${display}$`, 'm'), `${name} job name`);
+    assert.match(value, /^    timeout-minutes: 30$/m, `${name} 30-minute bound`);
+    assert.match(value, /^    runs-on: ubuntu-latest$/m, `${name} platform`);
+    assert.doesNotMatch(value, /^    (?:needs|permissions|env|services|container|defaults|strategy):/m, `${name} is parallel, offline, inherits read-only policy`);
+    assert.deepEqual([...value.matchAll(/^      - name: (.+)$/gm)].map(match => match[1]),
+      ['Checkout mirrored commit', coldGoStepName, 'Set up pinned Go', stepName], `${name} exact steps`);
+    assert.equal(step(value, stepName), `run: make ${command}`, `${name} complete invocation`);
+    assert.equal([...ci.matchAll(new RegExp(`\\bmake ${command}\\b`, 'g'))].length, 1, `${name} one complete invocation`);
+  }
   assert.match(local, /^    timeout-minutes: 30$/m, 'local tail 30-minute bound');
   assert.match(local, /^    runs-on: ubuntu-latest$/m);
   assert.doesNotMatch(local, /^    (?:needs|permissions|env):/m, 'local tail is parallel, inherits read-only policy');
@@ -211,7 +246,7 @@ function verify({ make, ci, release }) {
   assert.doesNotMatch(runtime, /^    (?:needs|permissions|env|services|container|defaults|strategy):/m, 'runtime is parallel, offline, inherits read-only policy');
   assert.equal(step(runtime, 'Checkout mirrored commit'), 'uses: actions/checkout@v6', 'exact runtime checkout');
   assert.deepEqual([...runtime.matchAll(/^      - name: (.+)$/gm)].map(match => match[1]),
-    ['Checkout mirrored commit', coldGoStepName, 'Set up pinned Go', 'Run additive offline MCP connected fixtures', 'Run connected-worker tests over all packages', ordinaryFailureSourceStep, offlineSearchStepName], 'exact runtime steps and MCP-before-Worker order');
+    ['Checkout mirrored commit', coldGoStepName, 'Set up pinned Go', 'Run additive offline MCP connected fixtures', 'Run connected-worker tests over all packages', ordinaryFailureSourceStep], 'exact runtime steps');
   assert.equal(step(runtime, 'Run connected-worker tests over all packages'), 'run: make test-connected-worker-ci', 'complete worker connected invocation');
   assert.equal(step(runtime, ordinaryFailureSourceStep), 'run: make test-ordinary-ci-failure-source', 'complete ordinary failure/source invocation');
   assert.equal([...ci.matchAll(/\bmake test-ordinary-ci-failure-source\b/g)].length, 1, 'one required CI failure/source execution');
@@ -219,11 +254,12 @@ function verify({ make, ci, release }) {
   assert.equal([...ci.matchAll(/\bmake test-connected-worker-ci\b/g)].length, 1, 'no alternate or duplicate CI Worker invocation');
   assert.deepEqual([...core.matchAll(/^      - name: (.+)$/gm)].map(match => match[1]),
     ['Checkout mirrored commit', coldGoStepName, 'Set up pinned Go', 'Set up pinned Node.js', 'Set up pinned npm', 'Run repository CI contract'], 'core-only verification steps');
-  assert.equal([...local.matchAll(/^      - name:/gm)].length, 4, 'bounded local tail steps');
+  assert.deepEqual([...local.matchAll(/^      - name: (.+)$/gm)].map(match => match[1]),
+    ['Checkout mirrored commit', coldGoStepName, 'Set up pinned Go', 'Run ordinary local-tail tests over all packages'], 'exact local tail steps');
   assert.match(ci, /^env:\n  GOCACHE: \$\{\{ github.workspace \}\}\/\.git\/sessionless-go-cache\/go-build\n  GOMODCACHE: \$\{\{ github.workspace \}\}\/\.git\/sessionless-go-cache\/go-mod\n/m, 'shared Go cache policy');
   assert.match(security, /^    timeout-minutes: 25$/m);
   for (const name of ['ydb', 'ydb-security-isolated', 'local-stand', 'terraform']) {
-    assert.match(job(ci, name), /^    needs: \[verify, go-connected, go-local, go-runtime\]$/m, `${name} joins all four Go jobs`);
+    assert.equal(job(ci, name).match(/^    needs: \[([^\n]+)\]$/m)?.[1], goPredecessors.join(', '), `${name} joins all six Go jobs`);
   }
   for (const [name, container] of [['ydb', 'sessionless-ydb'], ['ydb-security-isolated', 'sessionless-security-ydb']]) {
     const text = job(ci, name);
@@ -233,6 +269,14 @@ function verify({ make, ci, release }) {
     assert.equal(step(text, 'Apply schema twice'), 'run: |\n          make migrate-local\n          make migrate-local', `${name} no migration retry`);
   }
   const ydb = job(ci, 'ydb');
+  assert.deepEqual(target(make, 'web-consent-identity-v2-ydb-gate'), ['prepare']);
+  assert.equal(recipe(make, 'web-consent-identity-v2-ydb-gate'), consentIdentityGateRecipe,
+    'bounded remote-only exact consent identity test selector');
+  assert.equal(step(ydb, consentIdentityStepName),
+    'env:\n          YDB_CONNECTION_STRING: grpc://localhost:2136/local?go_query_mode=data&go_query_bind=declare,numeric\n        run: make web-consent-identity-v2-ydb-gate',
+    'consent identity uses real data transactions and propagates failure');
+  assert.ok(ydb.indexOf(consentIdentityStepName) > ydb.indexOf('Apply schema twice'));
+  assert.ok(ydb.indexOf(consentIdentityStepName) < ydb.indexOf('Capture failed YDB Local state'));
   assert.match(ydb, /^    timeout-minutes: 25$/m, 'generation proof preserves existing YDB job bound');
   assert.deepEqual(target(make, 'attached-resource-generation-ydb-gate'), ['prepare']);
   assert.equal(recipe(make, 'attached-resource-generation-ydb-gate'), generationGateRecipe, 'bounded disposable exact generation test selector');
@@ -251,7 +295,7 @@ function verify({ make, ci, release }) {
   assert.equal(step(runtime, mcpStepName), 'run: make test-mcp-offline', 'required complete CI offline MCP invocation');
   assert.equal([...ci.matchAll(/^        run: make test-mcp-offline$/gm)].length, 1, 'one required CI offline MCP execution');
   assert.equal([...ci.matchAll(/\bmake test-mcp-offline\b/g)].length, 1, 'no alternate or duplicate CI MCP invocation');
-  assert.equal(step(runtime, offlineSearchStepName), 'run: make test-search-offline', 'required complete CI offline SEARCH invocation');
+  assert.equal(step(search, offlineSearchStepName), 'run: make test-search-offline', 'required complete CI offline SEARCH invocation');
   assert.equal([...ci.matchAll(/\bmake test-search-offline\b/g)].length, 1, 'one required CI offline SEARCH execution');
   assert.equal([...ci.matchAll(/\bmake ci-core-base\b/g)].length, 1, 'one complete CI core invocation');
   const offlineName = 'Run offline worker and egress security contracts';
@@ -264,8 +308,8 @@ function verify({ make, ci, release }) {
   const needs = images.match(/^    needs:\n((?:      - [\w-]+\n)+)/m);
   assert.ok(needs, 'explicit image prerequisites');
   assert.deepEqual([...needs[1].matchAll(/- ([\w-]+)/g)].map((m) => m[1]).sort(),
-    words('verify go-connected go-local go-runtime ydb ydb-security-isolated local-stand terraform cloudflare-edge web-browser'));
-  for (const name of ['verify', 'go-connected', 'go-local', 'go-runtime', 'ydb', 'ydb-security-isolated', 'local-stand', 'terraform', 'images']) {
+    words('verify go-connected go-local go-runtime go-connected-remainder go-search ydb ydb-security-isolated local-stand terraform cloudflare-edge web-browser'));
+  for (const name of [...goPredecessors, 'ydb', 'ydb-security-isolated', 'local-stand', 'terraform', 'images']) {
     const value = job(ci, name);
     assert.doesNotMatch(value, /^    (?:if|continue-on-error):/m, `${name} cannot bypass job failure`);
     assert.doesNotMatch(value, /^        continue-on-error:/m, `${name} cannot ignore step failure`);
@@ -273,6 +317,28 @@ function verify({ make, ci, release }) {
 }
 
 test('local, release and mirrored CI retain the complete partition', () => verify(original));
+
+test('consent identity native proof retains its guarded selector and transaction mode', () => {
+  for (const [from, to] of [
+    ['@test "$(GITHUB_ACTIONS)" = true', '@true'],
+    ['SESSIONLESS_OWNED_CURRENT_YDB_GATE=1 ', ''],
+    ['SESSIONLESS_OWNED_CURRENT_YDB_DISPOSABLE=1 ', ''],
+    [' -v', ''], [' -race', ''], ['-count=3', '-count=1'],
+    ['-shuffle=on', '-shuffle=off'], ['-timeout=5m', '-timeout=10m'],
+    [' -tags=ydbintegration', ''], ['^TestWebSearchConsentIdentityV2YDB', '^TestOther'],
+    ['./internal/ydbstore', './test/ydbintegration'],
+  ]) {
+    const changed = consentIdentityGateRecipe.replace(from, to);
+    assert.notEqual(changed, consentIdentityGateRecipe, 'effective consent gate mutation');
+    assert.throws(() => verify({ ...original, make: original.make.replace(consentIdentityGateRecipe, changed) }));
+  }
+  const nativeStep = step(job(original.ci, 'ydb'), consentIdentityStepName);
+  for (const changed of [
+    nativeStep.replace('go_query_mode=data&', 'go_query_mode=scripting&go_fake_tx=scripting&'),
+    nativeStep.replace('run: make web-consent-identity-v2-ydb-gate', 'run: make web-consent-identity-v2-ydb-gate || true'),
+    'if: false\n        ' + nativeStep,
+  ]) assert.throws(() => verify({ ...original, ci: original.ci.replace(nativeStep, changed) }));
+});
 
 test('generation SQL qualification cannot lose its guards, coverage or real transaction mode', () => {
   for (const make of [
@@ -362,10 +428,10 @@ test('dedicated runtime MCP keeps the complete local gate and required execution
   const normal = recipe(original.make, 'test-connected-ci');
   for (const changed of [
     connectedOther,
-    connectedCiTerminal,
-    `${connectedOther}\n\t${connectedCiTerminal}`,
+    '',
+    `${connectedOther}\n\t${connectedTerminal}`,
     `${normal}\n\t$(MAKE) test-mcp-offline`,
-    normal.replace(connectedCiTerminal, connectedCiTerminal + ' &'),
+    normal.replace(connectedTerminal, connectedTerminal + ' &'),
     normal.replace('-timeout=15m', '-timeout=30m'),
   ]) {
     assert.notEqual(changed, normal);
@@ -453,6 +519,84 @@ test('runtime job stays parallel, Go-only, bounded and MCP-before-Worker', () =>
   const leaked = original.ci.replace('env:\n', 'env:\n  YDB_CONNECTION_STRING: grpc://localhost:2136/local\n');
   assert.notEqual(leaked, original.ci);
   assert.throws(() => verify({ ...original, ci: leaked }), /only shared Go caches in workflow environment/);
+});
+
+test('new Go-only jobs reject setup, scheduling and failure-bypass drift', () => {
+  for (const [name, stepName, command] of [
+    ['go-connected-remainder', remainderStepName, 'test-connected-remainder-ci'],
+    ['go-search', offlineSearchStepName, 'test-search-offline'],
+  ]) {
+    const before = `  ${name}:\n${job(original.ci, name)}`;
+    const invocation = `      - name: ${stepName}\n        run: make ${command}\n`;
+    for (const mutate of [
+      () => '', value => value + before,
+      value => value.replace(`  ${name}:`, `  removed-${name}:`),
+      ...['needs: verify', 'permissions:\n      contents: write', 'env:\n      YDB_CONNECTION_STRING: grpc://localhost:2136/local', 'services:\n      database:\n        image: ydbplatform/local-ydb', 'container: ubuntu:latest', 'strategy:\n      fail-fast: false', 'defaults:\n      run:\n        shell: bash', 'if: false', 'continue-on-error: true']
+        .map(field => value => value.replace('    steps:', `    ${field}\n    steps:`)),
+      value => value.replace('timeout-minutes: 30', 'timeout-minutes: 60'),
+      value => value.replace('    timeout-minutes: 30\n', ''),
+      value => value.replace('runs-on: ubuntu-latest', 'runs-on: macos-latest'),
+      value => value.replace('actions/checkout@v6', 'actions/checkout@v5'),
+      value => value.replace(invocation, '      - name: Unneeded Node\n        uses: actions/setup-node@v6\n\n' + invocation),
+      value => value.replace(invocation, ''),
+      value => value.replace(invocation, invocation + '\n' + invocation),
+      value => value.replace(`make ${command}`, 'make test-connected'),
+      ...['if: false', 'continue-on-error: true', 'timeout-minutes: 60', 'env:\n          YDB_CONNECTION_STRING: grpc://localhost:2136/local']
+        .map(field => value => value.replace('        run: make', `        ${field}\n        run: make`)),
+      ...[' &', ' || true', '; true'].map(suffix => value => value.replace(`make ${command}`, `make ${command}${suffix}`)),
+    ]) {
+      const after = mutate(before);
+      assert.notEqual(after, before, `${name} effective mutation`);
+      assert.throws(() => verify({ ...original, ci: original.ci.replace(before, after) }), `${name} rejects mutation`);
+    }
+    assert.throws(() => verify({ ...original, ci: original.ci.replace(`      - ${name}\n`, '') }), `${name} direct image prerequisite`);
+  }
+});
+
+test('CI remainder commands retain complete coverage and sequential failure bounds', () => {
+  const normal = recipe(original.make, 'test-connected-remainder-ci');
+  const before = `test-connected-remainder-ci: prepare\n\t${normal}`;
+  for (const changed of [
+    '', connectedCredentialed, connectedOther, `${connectedOther}\n\t${connectedCredentialed}`,
+    normal + '\n\t' + connectedCredentialed,
+    normal.replace('SessionCredentialed', 'SessionCredentialedWeb'),
+    normal.replace('|Credentialed', ''),
+    ...[connectedCredentialed, connectedOther].flatMap(command => [
+      value => value.replace(' -race', ''), value => value.replace(' -count=1', ''),
+      value => value.replace('-timeout=15m', '-timeout=30m'),
+      value => value.replace('$(GO_PACKAGE_PATTERNS)', './internal/ydbstore'),
+      value => value.replace(' $(GO_PACKAGE_PATTERNS)', ' -short $(GO_PACKAGE_PATTERNS)'),
+      value => `${value} &`, value => `${value} || true`, value => `-${value}`,
+      value => `if true; then ${value}; fi`,
+    ].map(mutate => normal.replace(command, mutate(command)))),
+  ]) {
+    assert.notEqual(changed, normal, 'effective remainder mutation');
+    assert.throws(() => verify({ ...original, make: original.make.replace(before, `test-connected-remainder-ci: prepare\n\t${changed}`) }), /exact CI remainder connected partition/);
+  }
+});
+
+test('local connected commands and CI Terminal reject gaps and hidden bypasses', () => {
+  for (const [name, commands, expected] of [
+    ['test-connected', connectedNormal, /exact sequential connected partition/],
+    ['test-connected-ci', [connectedTerminal], /exact CI normal connected partition/],
+  ]) {
+    const normal = recipe(original.make, name);
+    const before = `${name}: prepare\n\t${normal}`;
+    for (const command of commands) for (const mutate of [
+      () => '', value => `${value}\n\t${value}`,
+      value => value.replace(/-run='([^']+)'/, "-run='$1Narrowed'"),
+      value => value.replace(' -race', ''), value => value.replace(' -count=1', ''),
+      value => value.replace('-timeout=15m', '-timeout=30m'),
+      value => value.replace('$(GO_PACKAGE_PATTERNS)', './internal/ydbstore'),
+      value => value.replace(' $(GO_PACKAGE_PATTERNS)', ' -short $(GO_PACKAGE_PATTERNS)'),
+      value => `${value} &`, value => `${value} || true`, value => `-${value}`,
+      value => `if true; then ${value}; fi`,
+    ]) {
+      const after = before.replace(command, mutate(command));
+      assert.notEqual(after, before, `${name} effective mutation`);
+      assert.throws(() => verify({ ...original, make: original.make.replace(before, after) }), expected);
+    }
+  }
 });
 
 test('moved Failure/Source family stays required and follows complete MCP and Worker', () => {
@@ -599,16 +743,36 @@ test('offline SEARCH overlay rejects replacement, omissions and wrong fixture ta
 });
 test('offline SEARCH selector covers the actual and future full prefix once', t => {
   const commands = recipe(original.make, 'test-search-offline').split('\n\t').filter(value => value.startsWith('go test '));
-  assert.deepEqual(commands, [offlineSearch], 'one complete SEARCH command');
-  const selectors = commands.map(command => new RegExp(command.match(/-run='([^']+)'/)[1]));
-  const selected = name => selectors.filter(pattern => pattern.test(name)).length;
+  assert.deepEqual(commands, offlineSearch, 'five exact disjoint SEARCH commands');
+  // Membership comes from the actual retained recipe, not copied selectors.
+  const selected = name => selectedByCommands(commands, name);
+  const expectedFamily = name => {
+    if (!name.startsWith('TestLocalSessionWebSearchOffline')) return -1;
+    const suffix = name.slice('TestLocalSessionWebSearchOffline'.length);
+    const groups = [['FailureTails'], ['NormalQueued', 'ActiveBorrow'], ['TwoProductive', 'IdentityV2Revision'], ['CurrentAuthority', 'SourceAndCallerClosure']];
+    const index = groups.findIndex(families => families.some(prefix => suffix.startsWith(prefix)));
+    return index === -1 ? 4 : index;
+  };
   for (const name of [
     'TestLocalSessionWebSearchOffline', 'TestLocalSessionWebSearchOfflineFuture',
-    'TestLocalSessionWebSearchOfflineFailureTailsFuture', 'TestLocalSessionWebSearchOfflineish',
+    'TestLocalSessionWebSearchOfflineFailureTails', 'TestLocalSessionWebSearchOfflineFailureTailsFuture',
+    'TestLocalSessionWebSearchOfflineFailureTail', 'TestLocalSessionWebSearchOfflineFailureTailsBoundary',
+    'TestLocalSessionWebSearchOfflineFailureTailsish', 'TestLocalSessionWebSearchOfflineish',
     'TestLocalSessionWebSearch', 'TestLocalSessionOther',
     'ExampleLocalSessionWebSearchOffline', 'FuzzLocalSessionWebSearchOffline',
-  ]) assert.equal(selected(name), Number(/^TestLocalSessionWebSearchOffline/.test(name)), name);
+  ]) assert.equal(selected(name).filter(Boolean).length, Number(/^TestLocalSessionWebSearchOffline/.test(name)), name);
+  for (const [suffixes, partition] of [
+    [['FailureTails', 'FailureTailsFuture', 'FailureTailsish', 'FailureTailsNormalQueued'], 0],
+    [['NormalQueued', 'NormalQueuedFuture', 'NormalQueuedish', 'NormalQueuedActiveBorrow', 'ActiveBorrow', 'ActiveBorrowFuture', 'ActiveBorrowish', 'ActiveBorrowFailureTails'], 1],
+    [['TwoProductive', 'TwoProductiveFuture', 'TwoProductiveish', 'TwoProductiveIdentityV2Revision', 'IdentityV2Revision', 'IdentityV2RevisionFuture', 'IdentityV2Revisionish', 'IdentityV2RevisionCurrentAuthority'], 2],
+    [['CurrentAuthority', 'CurrentAuthorityFuture', 'CurrentAuthorityish', 'CurrentAuthorityFailureTails', 'SourceAndCallerClosure', 'SourceAndCallerClosureFuture', 'SourceAndCallerClosureish', 'SourceAndCallerClosureTwoProductive'], 3],
+    [['', 'FutureFamily', 'ish', 'FailureTail', 'NormalQueue', 'ActiveBorro', 'TwoProductiv', 'IdentityV2Revisio', 'CurrentAuthorit', 'SourceAndCallerClosur', 'PendingExpiry', 'DeniedAtExpiryBoundary', 'CitationsFuture'], 4],
+  ]) for (const suffix of suffixes) {
+    const name = 'TestLocalSessionWebSearchOffline' + suffix;
+    assert.deepEqual(selected(name), [0, 1, 2, 3, 4].map(index => index === partition), `${name}: exact actual family, not only union`);
+  }
   let count = 0;
+  const populated = [0, 0, 0, 0, 0];
   function inspect(directory) {
     for (const entry of readdirSync(new URL(`../${directory}/`, import.meta.url), { withFileTypes: true })) {
       const path = `${directory}/${entry.name}`;
@@ -617,23 +781,32 @@ test('offline SEARCH selector covers the actual and future full prefix once', t 
       const source = read(path);
       for (const match of source.matchAll(/^func ((?:Test|Fuzz)\w+|Example\w*)\(/gm)) {
         const name = match[1];
+        const membership = selected(name);
+        assert.equal(membership.filter(Boolean).length, Number(/^TestLocalSessionWebSearchOffline/.test(name)), `${path}:${name}: exact original prefix union`);
+        assert.deepEqual(membership, [0, 1, 2, 3, 4].map(index => index === expectedFamily(name)), `${path}:${name}: declared family membership`);
         if (!/^TestLocalSessionWebSearchOffline/.test(name)) continue;
         assert.equal(directory, 'internal/ydbstore', `${path}:${name} must be in the actual selected package`);
         assert.match(source, /^\/\/go:build sessionless_search_offline\n/m, `${path} explicit SEARCH tag`);
-        assert.equal(selected(name), 1, `${path}:${name}`);
+        membership.forEach((value, i) => { populated[i] += Number(value); });
         count++;
       }
     }
   }
   for (const root of ['cmd', 'internal', 'migrations']) inspect(root);
   assert.ok(count > 0, 'actual populated SEARCH selector');
-  t.diagnostic(`actual offline SEARCH top-level test census: ${count}`);
+  assert.ok(populated.every(n => n > 0), 'all five actual SEARCH partitions populated');
+  t.diagnostic(`actual offline SEARCH top-level test census: ${count}; partitions ${populated.join('+')}`);
 });
 function connectedSelections(name) {
-  return [
-    /^TestLocalSession(Terminal|Worker)/.test(name),
-    /^TestLocalSession/.test(name) && !/^TestLocalSession(Terminal|Worker)/.test(name),
-  ];
+  return selectedByCommands(recipe(original.make, 'test-connected').split('\n\t').filter(command => command.startsWith('go test ')), name);
+}
+function selectedByCommands(commands, name) {
+  return commands.map(command => {
+    const run = command.match(/ -run='([^']+)'/);
+    const skip = command.match(/ -skip='([^']+)'/);
+    assert.ok(run, 'each partition command declares its run selector');
+    return new RegExp(run[1]).test(name) && !(skip && new RegExp(skip[1]).test(name));
+  });
 }
 function offlineMcpSelections(name) {
   return [
@@ -695,11 +868,8 @@ test('offline MCP selectors cover current and future prefix members exactly once
   t.diagnostic(`actual offline MCP family census F1/F2/F3/complement: ${counts.join('/')}; total=${counts.reduce((sum, value) => sum + value, 0)}`);
 });
 function ciConnectedSelections(name) {
-  return [
-    /^TestLocalSessionTerminal/.test(name),
-    /^TestLocalSessionWorker/.test(name),
-    /^TestLocalSession/.test(name) && !/^TestLocalSession(Terminal|Worker)/.test(name),
-  ];
+  return selectedByCommands(['test-connected-ci', 'test-connected-worker-ci', 'test-connected-remainder-ci']
+    .flatMap(targetName => recipe(original.make, targetName).split('\n\t')), name);
 }
 test('connected selectors are disjoint and cover the original complete prefix', () => {
   for (const name of [
@@ -709,6 +879,10 @@ test('connected selectors are disjoint and cover the original complete prefix', 
     'TestLocalSessionWorker', 'TestLocalSessionWorkerPreflightOriginalPositiveReadOnly',
     'TestLocalSessionWorkerTerminal', 'TestLocalSessionTerminalWorker',
     'TestLocalSessionWorkerFutureFamily',
+    'TestLocalSessionCredentialed', 'TestLocalSessionCredentialedFuture',
+    'TestLocalSessionCredentiale', 'TestLocalSessionCredentialedish',
+    'TestLocalSessionTerminalCredentialed', 'TestLocalSessionWorkerCredentialed',
+    'TestLocalSessionCredentialedTerminal', 'TestLocalSessionCredentialedWorker',
     'TestLocalSessionFutureFamily', 'TestOther', 'ExampleLocalSession', 'FuzzLocalSession',
   ]) {
     const allConnected = /^TestLocalSession/.test(name);
@@ -717,10 +891,21 @@ test('connected selectors are disjoint and cover the original complete prefix', 
     assert.equal(Number(!allConnected) + selected, 1, name);
     assert.equal(ciConnectedSelections(name).filter(Boolean).length, Number(allConnected), `${name}: CI exact union`);
   }
+  for (const [names, index] of [
+    [['TestLocalSessionTerminalCredentialed', 'TestLocalSessionTerminalFuture'], 0],
+    [['TestLocalSessionWorkerCredentialed', 'TestLocalSessionWorkerFuture'], 1],
+    [['TestLocalSessionCredentialed', 'TestLocalSessionCredentialedish', 'TestLocalSessionCredentialedTerminal'], 2],
+    [['TestLocalSession', 'TestLocalSessionCredentiale', 'TestLocalSessionFutureFamily'], 3],
+    [['ExampleLocalSessionCredentialed', 'FuzzLocalSessionCredentialed', 'TestOther'], -1],
+  ]) for (const name of names) {
+    const expected = [0, 1, 2, 3].map(partition => partition === index);
+    assert.deepEqual(connectedSelections(name), expected, `${name}: actual local family membership`);
+    assert.deepEqual(ciConnectedSelections(name), expected, `${name}: actual CI family membership`);
+  }
 });
-test('connected partition covers the actual repository test-name corpus', () => {
-  const counts = [0, 0];
-  const ciCounts = [0, 0, 0];
+test('connected partition covers the actual repository test-name corpus', t => {
+  const counts = [0, 0, 0, 0];
+  const ciCounts = [0, 0, 0, 0];
   function inspect(directory) {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
@@ -741,6 +926,7 @@ test('connected partition covers the actual repository test-name corpus', () => 
   for (const root of ['cmd', 'internal', 'migrations']) inspect(fileURLToPath(new URL(`../${root}`, import.meta.url)));
   assert.ok(counts.every(count => count > 0), `actual nonempty connected partitions: ${counts}`);
   assert.ok(ciCounts.every(count => count > 0), `actual nonempty CI connected partitions: ${ciCounts}`);
+  t.diagnostic(`actual connected census Terminal/Worker/Credentialed/complement: local=${counts.join('/')} CI=${ciCounts.join('/')}; total=${counts.reduce((sum, value) => sum + value, 0)}`);
 });
 test('ordinary selectors and connected selectors partition the complete test-name corpus', () => {
   const names = [
@@ -899,11 +1085,11 @@ const mutations = [
   ['missing offline MCP join', 'make', '\t$(MAKE) test-mcp-offline\n', '', /exact sequential connected partition/],
   ['offline MCP replaces production', 'make', 'test ! -e internal/localloopback/mcp_offline_fixture.go', 'true', /exact additive offline MCP gate/],
   ['offline MCP loses race', 'make', 'go test -race -count=1 -shuffle=190351', 'go test -count=1 -shuffle=190351', /exact additive offline MCP gate/],
-  ['overlapping connected partitions', 'make', connectedOther, connectedOther.replace(" -skip='^TestLocalSession(Terminal|Worker)'", ''), /exact sequential connected partition/],
-  ['gap in terminal half', 'make', connectedTerminal, connectedTerminal.replace('(Terminal|Worker)', 'Terminal'), /exact sequential connected partition/],
-  ['gap in other half', 'make', connectedOther, connectedOther.replace("-skip='^TestLocalSession(Terminal|Worker)'", "-skip='^TestLocalSession'"), /exact sequential connected partition/],
-  ['gap in worker family', 'make', connectedTerminal, connectedTerminal.replace('(Terminal|Worker)', '(Terminal|WorkerEntry)'), /exact sequential connected partition/],
-  ['reversed connected partitions', 'make', `${connectedTerminal}\n\t${connectedOther}`, `${connectedOther}\n\t${connectedTerminal}`, /exact sequential connected partition/],
+  ['overlapping connected partitions', 'make', connectedOther, connectedOther.replace(" -skip='^TestLocalSession(Terminal|Worker|Credentialed)'", ''), /exact sequential connected partition/],
+  ['gap in terminal half', 'make', connectedTerminal, connectedTerminal.replace('SessionTerminal', 'SessionTerminalEntry'), /exact sequential connected partition/],
+  ['gap in other half', 'make', connectedOther, connectedOther.replace("-skip='^TestLocalSession(Terminal|Worker|Credentialed)'", "-skip='^TestLocalSession'"), /exact sequential connected partition/],
+  ['gap in worker family', 'make', connectedWorker, connectedWorker.replace('SessionWorker', 'SessionWorkerEntry'), /exact sequential connected partition/],
+  ['reversed connected partitions', 'make', connectedNormal.join('\n\t'), [...connectedNormal].reverse().join('\n\t'), /exact sequential connected partition/],
   ['parallel connected halves', 'make', connectedTerminal, `${connectedTerminal} &`, /exact sequential connected partition/],
   ['missing connected job', 'ci', '  go-connected:\n', '  removed-connected:\n', /unique go-connected job/],
   ['serialized connected job', 'ci', '  go-connected:\n', '  go-connected:\n    needs: verify\n', /connected is parallel/],
@@ -950,17 +1136,28 @@ for (const [name, mutate] of [
   ['lost race', value => value.replace(' -race', '')],
   ['cached results', value => value.replace(' -count=1', '')],
   ['lost shuffle', value => value.replace(' -shuffle=194195', '')],
+  ['changed shuffle', value => value.replace('-shuffle=194195', '-shuffle=off')],
   ['wider timeout', value => value.replace('-timeout=5m', '-timeout=10m')],
   ['wrong tag', value => value.replace('sessionless_search_offline', 'sessionless_mcp_offline')],
   ['wrong overlay', value => value.replace('test/search-offline-overlay.json', 'test/mcp-offline-overlay.json')],
   ['lost overlay', value => value.replace(' -overlay=test/search-offline-overlay.json', '')],
-  ['narrow selector', value => value.replace("-run='^TestLocalSessionWebSearchOffline'", "-run='^TestLocalSessionWebSearchOfflineNormalQueuedApproved$'")],
+  ['lost fixture tag', value => value.replace(' -tags=sessionless_search_offline', '')],
+  ['narrow selector', value => value.replace(/-run='[^']+'/, "-run='^TestLocalSessionWebSearchOfflineNormalQueuedApproved$'")],
   ['extra exclusion', value => value.replace(' ./internal/ydbstore', " -skip='Failure' ./internal/ydbstore")],
   ['incomplete package', value => value.replace('./internal/ydbstore', './internal/worker')],
+  ['short suite', value => value.replace(' ./internal/ydbstore', ' -short ./internal/ydbstore')],
+  ['conditional command', value => `if true; then ${value}; fi`],
+  ['database context', value => `YDB_CONNECTION_STRING=grpc://localhost:2136/local ${value}`],
+  ['changed count', value => value.replace('-count=1', '-count=2')],
   ['parallel command', value => `${value} &`],
   ['ignored failure', value => `${value} || true`],
+  ['masked failure', value => `${value}; true`],
   ['ignored Make failure', value => `-${value}`],
-]) mutations.push([`offline SEARCH ${name}`, 'make', offlineSearch, mutate(offlineSearch), /exact additive offline SEARCH gate/]);
+]) {
+  for (const [index, command] of offlineSearch.entries()) {
+    mutations.push([`offline SEARCH partition ${index + 1} ${name}`, 'make', command, mutate(command), /exact additive offline SEARCH gate/]);
+  }
+}
 for (const [index, command] of offlineSearchRecipe.entries()) {
   mutations.push([`offline SEARCH missing prerequisite ${index}`, 'make', `\t${command}\n`, '', /exact additive offline SEARCH gate/]);
 }
@@ -974,11 +1171,51 @@ for (const [name, changed] of [
   ['duplicate step', `${offlineSearchStep}\n${offlineSearchStep}`],
   ['ignored failure', offlineSearchStep.replace('make test-search-offline', 'make test-search-offline || true')],
   ['conditional step', offlineSearchStep.replace('        run:', '        if: false\n        run:')],
+  ['ignored step', offlineSearchStep.replace('        run:', '        continue-on-error: true\n        run:')],
+  ['background step', offlineSearchStep.replace('make test-search-offline', 'make test-search-offline &')],
+  ['changed step timeout', offlineSearchStep.replace('        run:', '        timeout-minutes: 60\n        run:')],
+  ['step environment', offlineSearchStep.replace('        run:', '        env:\n          YDB_CONNECTION_STRING: grpc://localhost:2136/local\n        run:')],
 ]) mutations.push([`offline SEARCH CI ${name}`, 'ci', offlineSearchStep, changed]);
-mutations.push(['offline SEARCH CI precedes Failure/Source', 'ci',
-  `      - name: ${ordinaryFailureSourceStep}\n        run: make test-ordinary-ci-failure-source\n\n${offlineSearchStep}`,
-  `${offlineSearchStep}\n      - name: ${ordinaryFailureSourceStep}\n        run: make test-ordinary-ci-failure-source\n`, /exact runtime steps/]);
-mutations.push(['offline SEARCH duplicate test command', 'make', offlineSearch, `${offlineSearch}\n\t${offlineSearch}`, /exact additive offline SEARCH gate/]);
+test('offline SEARCH cannot move out of its dedicated job', () => {
+  for (const [destination, command] of [['Run ordinary failure and Source tests over all packages', 'test-ordinary-ci-failure-source'], ['Run connected-session tests over all packages', 'test-connected-ci'], ['Run repository CI contract', 'ci-core-base'], ['Run ordinary local-tail tests over all packages', 'test-ordinary-ci-tail']]) {
+    const anchor = `      - name: ${destination}\n        run: make ${command}\n`;
+    const ci = original.ci.replace(offlineSearchStep, '').replace(anchor, anchor + '\n' + offlineSearchStep);
+    assert.notEqual(ci, original.ci, `SEARCH move to ${destination} must be effective`);
+    assert.throws(() => verify({ ...original, ci }));
+  }
+});
+for (const [index, command] of offlineSearch.entries()) {
+  mutations.push([`offline SEARCH duplicate partition ${index + 1}`, 'make', command, `${command}\n\t${command}`, /exact additive offline SEARCH gate/]);
+}
+mutations.push(['offline SEARCH partition order reversed', 'make', offlineSearch.join('\n\t'), [...offlineSearch].reverse().join('\n\t'), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH failure-family gap', 'make', offlineSearch[0], offlineSearch[0].replace('OfflineFailureTails', 'OfflineFailureTailsKnownOnly'), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH complement overlap', 'make', offlineSearch[4], offlineSearch[4].replace(/ -skip='[^']+'/, ''), /exact additive offline SEARCH gate/]);
+mutations.push(['offline SEARCH complement future gap', 'make', offlineSearch[4], offlineSearch[4].replace("|SourceAndCallerClosure)'", "|SourceAndCallerClosure|FutureFamily)'"), /exact additive offline SEARCH gate/]);
+for (const [index, command] of offlineSearch.entries()) {
+  mutations.push([`offline SEARCH partition ${index + 1} prefix narrowed to exact name`, 'make', command,
+    command.replace(/-run='([^']+)'/, (_, selector) => `-run='${selector}$'`), /exact additive offline SEARCH gate/]);
+  if (index < offlineSearch.length - 1) {
+    mutations.push([`offline SEARCH partition ${index + 1} precedes its original predecessor`, 'make',
+      `${command}\n\t${offlineSearch[index + 1]}`, `${offlineSearch[index + 1]}\n\t${command}`, /exact additive offline SEARCH gate/]);
+  }
+}
+const searchExcludedFamilies = ['FailureTails', 'NormalQueued', 'ActiveBorrow', 'TwoProductive', 'IdentityV2Revision', 'CurrentAuthority', 'SourceAndCallerClosure'];
+for (const family of searchExcludedFamilies) {
+  const complement = offlineSearch[4];
+  mutations.push([`offline SEARCH complement overlaps ${family}`, 'make', complement,
+    complement.replace(searchExcludedFamilies.join('|'), searchExcludedFamilies.filter(value => value !== family).join('|')), /exact additive offline SEARCH gate/]);
+  const index = family === 'FailureTails' ? 0 : ['NormalQueued', 'ActiveBorrow'].includes(family) ? 1 : ['TwoProductive', 'IdentityV2Revision'].includes(family) ? 2 : 3;
+  const command = offlineSearch[index];
+  mutations.push([`offline SEARCH loses complete ${family} family`, 'make', command,
+    command.replace(family, family + 'KnownOnly'), /exact additive offline SEARCH gate/]);
+}
+for (const [name, changed] of [
+  ['tagged normal build', offlineSearchRecipe[4].replace('-tags=', '-tags=sessionless_search_offline')],
+  ['overlaid normal build', offlineSearchRecipe[4].replace('-overlay=', '-overlay=test/search-offline-overlay.json')],
+  ['normal build loses worker', offlineSearchRecipe[4].replace(' ./internal/worker', '')],
+  ['ignored normal build', offlineSearchRecipe[4] + ' || true'],
+  ['conditional normal build', `if true; then ${offlineSearchRecipe[4]}; fi`],
+]) mutations.push([`offline SEARCH ${name}`, 'make', offlineSearchRecipe[4], changed, /exact additive offline SEARCH gate/]);
 for (const [index, command] of ordinaryTail.entries()) {
   for (const [name, mutate] of [
     ['missing command', () => ''],
@@ -1024,7 +1261,7 @@ for (const [index, command] of ordinary.entries()) {
 mutations.push(['ordinary fourth selector overlap', 'make', ordinary[3],
   ordinary[3].replace("-skip='^TestLocal(Session|Compaction)'", "-skip='^TestLocalSessionTerminal'"),
   /exact sequential ordinary partition/]);
-for (const [half, command] of [['terminal', connectedTerminal], ['other', connectedOther]]) {
+for (const [half, command] of connectedNormal.map((command, index) => [index, command])) {
   for (const [name, mutate] of [
     ['lost race', value => value.replace(' -race', '')],
     ['cached results', value => value.replace(' -count=1', '')],
@@ -1064,8 +1301,8 @@ for (const name of ['ydb', 'ydb-security-isolated', 'local-stand', 'terraform'])
   for (const missing of goPredecessors) {
     mutations.push([`${name} loses ${missing} join`, 'ci',
       `  ${name}:\n${job(original.ci, name)}`,
-      `  ${name}:\n${job(original.ci, name).replace('needs: [verify, go-connected, go-local, go-runtime]', `needs: [${goPredecessors.filter(value => value !== missing).join(', ')}]`)}`,
-      new RegExp(`${name} joins all four Go jobs`)]);
+      `  ${name}:\n${job(original.ci, name).replace(`needs: [${goPredecessors.join(', ')}]`, `needs: [${goPredecessors.filter(value => value !== missing).join(', ')}]`)}`,
+      new RegExp(`${name} joins all six Go jobs`)]);
   }
 }
 mutations.push(['image loses direct runtime join', 'ci', '      - go-runtime\n', '']);
@@ -1099,6 +1336,8 @@ for (const name of goJobs) {
 for (const [name, file, before, after, expected] of mutations) {
   test(`reject ${name}`, () => {
     assert.ok(original[file].includes(before), `mutation ${name} must change its input`);
-    assert.throws(() => verify({ ...original, [file]: original[file].replace(before, after) }), expected);
+    // Keep an end-anchor followed by a quote literal, not JavaScript's $'
+    // replacement suffix expansion, so selector mutations touch only their input.
+    assert.throws(() => verify({ ...original, [file]: original[file].replace(before, () => after) }), expected);
   });
 }

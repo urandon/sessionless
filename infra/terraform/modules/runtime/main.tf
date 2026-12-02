@@ -40,10 +40,13 @@ resource "yandex_serverless_container" "control" {
       DEFAULT_COMPUTE_PROVIDER = "deterministic"
       DEPLOYMENT_IMAGE         = var.images["control-${each.key}"]
       TELEGRAM_SOURCE_ID       = "bot-primary"
-      QUEUE_ENDPOINT           = "https://message-queue.api.cloud.yandex.net"
-      QUEUE_REGION             = "ru-central1"
-      SCHEDULER_WAKE_QUEUE_URL = var.scheduler_wake_queue_url
-      DELIVERY_QUEUE_URL       = var.delivery_queue_url
+      # Legacy chat ingress must be retired before the separate Web V2 cutover.
+      WEB_IDENTITY_VERSION              = "1"
+      WEB_IDENTITY_SENSITIVE_OPERATIONS = "false"
+      QUEUE_ENDPOINT                    = "https://message-queue.api.cloud.yandex.net"
+      QUEUE_REGION                      = "ru-central1"
+      SCHEDULER_WAKE_QUEUE_URL          = var.scheduler_wake_queue_url
+      DELIVERY_QUEUE_URL                = var.delivery_queue_url
     })
   }
   metadata_options {
@@ -82,6 +85,7 @@ resource "yandex_serverless_container" "control" {
   }
   log_options {
     log_group_id = var.log_group_id
+    folder_id    = var.log_folder_id
     min_level    = "INFO"
   }
 }
@@ -136,6 +140,7 @@ resource "yandex_serverless_container" "reconciler" {
   }
   log_options {
     log_group_id = var.log_group_id
+    folder_id    = var.log_folder_id
     min_level    = "INFO"
   }
 }
@@ -193,6 +198,7 @@ resource "yandex_serverless_container" "worker" {
   }
   log_options {
     log_group_id = var.log_group_id
+    folder_id    = var.log_folder_id
     min_level    = "INFO"
   }
 }
@@ -233,6 +239,7 @@ resource "yandex_serverless_container" "telegram_sender" {
   }
   log_options {
     log_group_id = var.log_group_id
+    folder_id    = var.log_folder_id
     min_level    = "INFO"
   }
 }

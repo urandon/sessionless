@@ -52,7 +52,22 @@ func (s *LocalSessionConnectedSeed) OriginalProfileReceipt() ports.OwnedProfileP
 }
 
 func NewLocalSessionConnectedSeed(t *testing.T, endpoint string) *LocalSessionConnectedSeed {
-	return newLocalSessionConnectedSeed(t, endpoint, false, LocalCompactionConnectedLimits{})
+	t.Helper()
+	return NewLocalFirstModelInstructionConnectedSeed(t, endpoint, LocalFirstModelKnownLegacy)
+}
+
+// Select instruction DATA only BEFORE Source intake. Unlike the independent
+// compiledCompaction branch, this does not install calibration evidence or
+// change token, body, time, auth or service declarations. Negative cases are
+// structurally sealed fixtures, never permission to write or invoke a model.
+func NewLocalFirstModelInstructionConnectedSeed(t *testing.T, endpoint string, choice LocalFirstModelInstructionCase) *LocalSessionConnectedSeed {
+	t.Helper()
+	switch choice {
+	case LocalFirstModelKnownLegacy, LocalFirstModelUnknownBundle, LocalFirstModelUnknownVersion:
+	default:
+		t.Fatal("explicit positive or negative first-MODEL instruction case required")
+	}
+	return newLocalSessionConnectedSeed(t, endpoint, false, LocalCompactionConnectedLimits{instructionCase: choice})
 }
 
 func newLocalSessionConnectedSeed(t *testing.T, endpoint string, compiled bool, limits LocalCompactionConnectedLimits) *LocalSessionConnectedSeed {
@@ -72,7 +87,7 @@ func newLocalSessionConnectedSeedWithAuth(t *testing.T, endpoint string, compile
 	state := currentWorkerAuthorityFixture(t)
 	scope := domain.AttemptExecutionSourceScopeV1{TenantID: state.Run.TenantID, OwnerUserID: state.Job.CredentialOwnerUserID,
 		SessionID: state.Run.SessionID, RunID: state.Run.ID, AttemptID: state.Attempt.ID}
-	actual := newLocalRuntimeActualFixture(t, true, true, localRuntimeActualPrebuild{authenticFunding: true, scope: scope, endpoint: endpoint, compiledCompaction: compiled, mcpModelDescription: limits.MCPModelDescription, mcpSyntheticPriceMicrounits: limits.MCPSyntheticPriceMicrounits, inputTokens: limits.InputTokens, outputTokens: limits.OutputTokens, modelWindowTokens: limits.ModelWindowTokens, networkOperation: limits.NetworkOperation, cleanupTimeout: limits.CleanupTimeout, auth: auth})
+	actual := newLocalRuntimeActualFixture(t, true, true, localRuntimeActualPrebuild{authenticFunding: true, scope: scope, endpoint: endpoint, compiledCompaction: compiled, instructionCase: limits.instructionCase, mcpModelDescription: limits.MCPModelDescription, mcpSyntheticPriceMicrounits: limits.MCPSyntheticPriceMicrounits, inputTokens: limits.InputTokens, outputTokens: limits.OutputTokens, modelWindowTokens: limits.ModelWindowTokens, networkOperation: limits.NetworkOperation, cleanupTimeout: limits.CleanupTimeout, auth: auth})
 	// Declare the scripted canonical DATA in the selected local arm BEFORE
 	// its outbox/parent seals. A local model never borrows the old synthetic
 	// subscription identity. This remains a seeded running fixture, not ingress.
@@ -184,6 +199,7 @@ func (s *LocalSessionConnectedSeed) ArmProviderCredentialRevocationAfterOperatio
 // its own original Store/bootstrap/entry/keeper. This installs no private owner,
 // proxy, capability, head, fit result or transport approval into the session.
 type LocalCompactionConnectedLimits struct {
+	instructionCase                              LocalFirstModelInstructionCase // private explicit fixture selection, independent of calibration
 	InputTokens, OutputTokens, ModelWindowTokens uint64
 	NetworkOperation, CleanupTimeout             time.Duration
 	MCPModelDescription                          string  // bounded original grant declaration, never patched after Source intake

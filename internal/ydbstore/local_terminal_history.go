@@ -3,7 +3,6 @@ package ydbstore
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"gitcode.com/urandon/sessionless/internal/compactioncontext"
 	"gitcode.com/urandon/sessionless/internal/configuredinference"
 	"gitcode.com/urandon/sessionless/internal/domain"
+	"gitcode.com/urandon/sessionless/internal/ports"
 	"gitcode.com/urandon/sessionless/internal/sessioncontext"
 )
 
@@ -362,6 +362,10 @@ func (s *LocalCompactionSourceV1) materializeHistoryLocked(ctx context.Context) 
 			clear(body)
 			return domain.ErrMembershipDenied
 		}
+		if chargeLocalCitationResolution(ctx, snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy, min(uint64(len(body)), uint64(384<<10))) != nil {
+			clear(body)
+			return domain.ErrMembershipDenied
+		}
 		if terminalCapsuleSchema(body) == "sessionless.terminal-custody.v3" {
 			capsule, err := decodeLocalTerminalCapsuleV3(body)
 			if err == nil {
@@ -375,6 +379,7 @@ func (s *LocalCompactionSourceV1) materializeHistoryLocked(ctx context.Context) 
 			if err != nil {
 				return domain.ErrMembershipDenied
 			}
+			historical.Policy = snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone()
 			h.runsV3 = append(h.runsV3, historical)
 			parent, err := s.readHistoricalDerived(ctx, snapshot, previous)
 			if err != nil {
@@ -395,7 +400,9 @@ func (s *LocalCompactionSourceV1) materializeHistoryLocked(ctx context.Context) 
 			if err != nil || s.validateHistoricalCapsuleV2(ctx, snapshot, capsule) != nil {
 				return domain.ErrMembershipDenied
 			}
-			h.runsV2 = append(h.runsV2, historicalCapsuleRunV2(capsule, snapshot.Anchor.ID))
+			historical := historicalCapsuleRunV2(capsule, snapshot.Anchor.ID)
+			historical.Policy = snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone()
+			h.runsV2 = append(h.runsV2, historical)
 			parent, err := s.readHistoricalDerived(ctx, snapshot, previous)
 			if err != nil {
 				return err
@@ -427,7 +434,7 @@ func (s *LocalCompactionSourceV1) materializeHistoryLocked(ctx context.Context) 
 		if err != nil || s.validateHistoricalCapsule(ctx, snapshot, capsule) != nil {
 			return domain.ErrMembershipDenied
 		}
-		run := compactioncontext.HistoricalRunV1{Scope: capsule.Scope, Anchor: snapshot.Anchor.ID}
+		run := compactioncontext.HistoricalRunV1{Policy: snapshot.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), Scope: capsule.Scope, Anchor: snapshot.Anchor.ID}
 		for _, item := range capsule.Operations {
 			run.Operations = append(run.Operations, compactioncontext.HistoricalOperationV1{Reservation: item.Reservation.Clone(), Observation: item.Observation.Clone(), Normalized: item.NormalizedBody, Projection: item.Projection})
 		}
@@ -523,16 +530,34 @@ func validateHistoricalCapsuleData(v localTerminalHistorySnapshot, capsule local
 			if r.Operation.Kind != domain.AttemptOperationModelV1 || len(item.EventIDs) != 1 || item.EventIDs[0] != a.ID {
 				return domain.ErrMembershipDenied
 			}
+			policy := v.Parent.Authority.HarnessBinding.AgentLoopPolicy
+			if policy == nil {
+				return domain.ErrMembershipDenied
+			}
+			ops := make([]LocalCompactionOperationV1, len(capsule.Operations))
+			for j, retained := range capsule.Operations {
+				ops[j] = LocalCompactionOperationV1{Reservation: retained.Reservation, Observation: retained.Observation, Response: retained.NormalizedBody}
+			}
+			encoded, err := encodeLocalInstructionCompletion(run, domain.ProductLimits{}, policy.Clone(), ops, ports.ExecutionResult{Summary: text}, v.Manifest.ID)
+			if err != nil {
+				return domain.ErrMembershipDenied
+			}
+			defer encoded.Release()
+			if len(encoded.Events()) != 1 {
+				return domain.ErrMembershipDenied
+			}
+			expectedEvent := encoded.Events()[0]
+			expectedDraft, err := canonicaloutput.PlanEventDraftV1(run, expectedEvent.ID, expectedEvent.Kind, expectedEvent.Payload, a.CreatedAt)
+			expectedDraft.DisplayText = expectedEvent.DisplayText
+			if err != nil || !reflect.DeepEqual(expectedDraft, draft) {
+				return domain.ErrMembershipDenied
+			}
 			// The serving caller hash-verifies these through ProjectCanonical;
 			// deletion must read the same exact canonical BlobRef itself.
 			matched := false
 			for _, record := range records {
 				if record.Event.ID == a.ID {
-					var payload struct {
-						Summary            string                    `json:"summary"`
-						ArtifactManifestID domain.ArtifactManifestID `json:"artifact_manifest_id"`
-					}
-					if matched || !reflect.DeepEqual(record.Event, a) || json.Unmarshal(record.Payload, &payload) != nil || payload.Summary != canonicaloutput.NormalizedSummary(text) || payload.ArtifactManifestID != v.Manifest.ID {
+					if matched || !reflect.DeepEqual(record.Event, a) || !bytes.Equal(record.Payload, expectedEvent.Payload) {
 						return domain.ErrMembershipDenied
 					}
 					matched = true

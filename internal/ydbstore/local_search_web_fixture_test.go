@@ -455,11 +455,12 @@ func (s *LocalSearchWebSeed) Empty() bool {
 	return len(f.install.sql.fundingHeads) == 0 && len(f.install.sql.fundingAudits) == 0 && len(f.rows["runs"]) == 0 && len(f.rows["attempts"]) == 0 && len(f.rows["dispatch_outbox"]) == 0 && len(f.rows["worker_jobs"]) == 0 && len(f.rows["leases"]) == 0 && f.effects == nil && f.consentRecord == ""
 }
 
-func NewLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time) *LocalSearchWebSeed {
-	return newLocalSearchWebSeed(t, endpoint, grantExpiry, nil)
+func NewLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string) *LocalSearchWebSeed {
+	t.Helper()
+	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, nil)
 }
 
-func NewLocalSearchWebSeedWithIdentityV2(t *testing.T, endpoint string, grantExpiry time.Time, provider domain.IdentityProvider) *LocalSearchWebSeed {
+func NewLocalSearchWebSeedWithIdentityV2(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string, provider domain.IdentityProvider) *LocalSearchWebSeed {
 	t.Helper()
 	if provider != domain.IdentityProviderYandex && provider != domain.IdentityProviderTelegram {
 		t.Fatal("unknown V2 browser provider")
@@ -468,12 +469,12 @@ func NewLocalSearchWebSeedWithIdentityV2(t *testing.T, endpoint string, grantExp
 	if mode.Validate() != nil {
 		t.Fatal("invalid V2 SEARCH fixture binding")
 	}
-	return newLocalSearchWebSeed(t, endpoint, grantExpiry, mode)
+	return newLocalSearchWebSeed(t, endpoint, grantExpiry, instructionVersion, mode)
 }
 
-func newLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, mode *WebIdentityReadModeV2) *LocalSearchWebSeed {
+func newLocalSearchWebSeed(t *testing.T, endpoint string, grantExpiry time.Time, instructionVersion string, mode *WebIdentityReadModeV2) *LocalSearchWebSeed {
 	t.Helper()
-	installation := NewLocalSearchSourceFixture(t, endpoint, grantExpiry)
+	installation := NewLocalSearchSourceFixture(t, endpoint, grantExpiry, instructionVersion)
 	original, p := installation.installation, installation.Receipt.Profile
 	at := original.sql.at
 	scope := domain.AttemptExecutionSourceScopeV1{TenantID: p.Locator.TenantID, OwnerUserID: p.Locator.OwnerUserID, SessionID: "session-web-search"}

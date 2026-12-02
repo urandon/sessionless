@@ -171,7 +171,7 @@ func localTerminalCanonicalPairsUpperV3(configuration domain.ConfiguredInference
 
 // Both actual emission and this private scalar-length count use the SAME V3
 // capsule encoder. No future result/body, bill, seal or receipt is persisted.
-func localTerminalProspectiveBytesV3(run domain.Run, product domain.ProductLimits, configuration domain.ConfiguredInferenceProfileV1, source domain.AttemptExecutionSourceV1, ops []LocalCompactionOperationV1, future domain.AttemptOperationV1, consents []domain.WebSearchConsentStateV1, followResultBytes, cap uint64) (uint64, error) {
+func localTerminalProspectiveBytesV3(run domain.Run, product domain.ProductLimits, policy domain.AgentLoopPolicyV1, configuration domain.ConfiguredInferenceProfileV1, source domain.AttemptExecutionSourceV1, ops []LocalCompactionOperationV1, future domain.AttemptOperationV1, consents []domain.WebSearchConsentStateV1, followResultBytes, cap uint64) (uint64, error) {
 	if source.Validate() != nil || len(source.Spending) != 4 || future.Validate() != nil || !localTerminalNeedsV3(ops, future) || future.Kind == domain.AttemptOperationCompactionV1 || future.Sequence != uint64(len(ops)+1) || len(ops) >= 12 || future.Scope.RunID != run.ID || future.Scope.TenantID != run.TenantID || future.Scope.SessionID != run.SessionID {
 		return 0, domain.ErrMembershipDenied
 	}
@@ -232,7 +232,7 @@ func localTerminalProspectiveBytesV3(run domain.Run, product domain.ProductLimit
 		}
 	}()
 	manifest := domain.ArtifactManifest{ID: canonicaloutput.ManifestIDV1(run.ID), TenantID: run.TenantID, RunID: run.ID, CreatedAt: localTerminalSizeTime}
-	encoded, err := canonicaloutput.EncodeCompletionV1(run.ID, product, ports.ExecutionResult{Summary: "x", ToolEvents: pairs}, manifest.ID)
+	encoded, finalExtra, err := localProspectiveInstructionCompletion(run, product, policy, future.Scope, pairs, n, true)
 	if err != nil {
 		return 0, ErrTerminalCapacity
 	}
@@ -247,7 +247,7 @@ func localTerminalProspectiveBytesV3(run domain.Run, product domain.ProductLimit
 		}
 		upper := uint64(len(event.Payload))
 		if i == len(pairs) {
-			upper = upper - 3 + n
+			upper += finalExtra
 		} else if needsSuccessor && i == len(pairs)-1 {
 			if future.Kind == domain.AttemptOperationWebSearchV1 {
 				upper += 6 * future.ResultBytes
@@ -418,7 +418,14 @@ func (entry *LocalInvocationEntryV1) terminalSearchFitSourceLocked(ctx context.C
 	if chargeLocalTerminalFit(ctx, q, cap+ownedAuthorityHeadBytes) != nil {
 		return domain.ErrMembershipDenied
 	}
-	_, err := localTerminalProspectiveBytesV3(run, product, entry.owner.configuration, entry.source, source.state.operations, op, states, entry.owner.configuration.Limits.ResponseBytes, cap)
+	_, err := localTerminalProspectiveBytesV3(run, product, entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), entry.owner.configuration, entry.source, source.state.operations, op, states, entry.owner.configuration.Limits.ResponseBytes, cap)
+	if err == nil {
+		follow := uint64(0)
+		if op.Kind == domain.AttemptOperationWebSearchV1 {
+			follow = entry.owner.configuration.Limits.ResponseBytes
+		}
+		err = entry.chargeProspectiveCitationCopies(ctx, q, source.state.operations, op, follow)
+	}
 	return err
 }
 

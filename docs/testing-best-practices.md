@@ -319,17 +319,23 @@ selections and unchanged MCP gate.
 The SEARCH target checks three fixed overlay destinations are absent, including
 dangling symlinks, checks formatting of the three explicitly search-tagged test-support
 sources, and builds the normal loopback/session/worker packages with no overlay
-or tags before five sequential uncached executions. The first retains the complete
+or tags before seven sequential uncached executions. The first retains the complete
 `^TestLocalSessionWebSearchOfflineFailureTails` family unchanged. The next three
 select the complete `^TestLocalSessionWebSearchOffline` families
 `(NormalQueued|ActiveBorrow)`, `(TwoProductive|IdentityV2Revision)` and
-`(CurrentAuthority|SourceAndCallerClosure)`, in that order. The fifth selects the
-complete original `^TestLocalSessionWebSearchOffline` prefix while excluding
-exactly `(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure)`
+`(CurrentAuthority|SourceAndCallerClosure)`, in that order. These first four
+commands are unchanged. The fifth selects the complete
+`^TestLocalSessionWebSearchOfflineCitations(OriginalProducer|CurrentIdentityV2)`
+prefixes. The sixth selects the complete
+`^TestLocalSessionWebSearchOfflineCitations` prefix excluding exactly those same
+two prefixes. The seventh selects the complete original
+`^TestLocalSessionWebSearchOffline` prefix while excluding exactly
+`(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure|Citations)`
 under that same prefix. These are disjoint and together include every current and future
 original-prefix test and subtest exactly once; no scenario or assertion is
 shortened. Each family uses a prefix, not an enumerated leaf or end-anchored
-current test name; new families remain in the complement. All five executions
+current test name; future citation families remain in the citation complement,
+and other new families remain in the overall complement. All seven executions
 retain race detection, count1, shuffle194195, the
 five-minute per-binary limit and the fixed additive-only overlay. Separate
 recipe lines stop before the next execution on failure, including under
@@ -337,18 +343,25 @@ recipe lines stop before the next execution on failure, including under
 production mutation, omit failure families or introduce a real service.
 The policy derives selectors from the actual Make recipes and checks exact
 family membership and the union against the recursive full-root corpus and
-adversarial future names. All five partitions must be populated. It retains
+adversarial future names, including citation prefix-alone, future, near-miss,
+singular `Citation` and overlapping-looking suffixes. All seven partitions must
+be populated. The current top-level census is seventeen, distributed
+`1/3/2/2/2/4/3`; this is not a per-leaf selector list. The policy retains
 the exact target map and
 guard/order/ignored-failure mutations. Source checks are not whole-loop proof.
 
-The five test-execution ceilings now sum to twenty-five minutes rather than
-the previous two-command ten-minute ceiling, plus normal-build, five binary
-initializations and setup costs. This explicitly adds three initializations
-and fifteen minutes of theoretical test allowance; it does not preserve the old
-aggregate resource ceiling or widen any five-minute binary limit. Package
+The seven test-execution ceilings now sum to thirty-five rather than the
+previous five-command twenty-five minutes, plus normal-build, seven binary
+initializations and setup costs. This citation extraction adds two binary
+initializations and ten minutes of theoretical test allowance. The earlier
+two-to-five split added three initializations and fifteen minutes over its
+two-command ten-minute allowance. Neither change preserves the previous
+aggregate resource ceiling or widens any five-minute binary limit. Package
 state is not shared across executions. The separate `go-search` job remains
 bounded to thirty minutes, including checkout, cache checks, Go setup,
-compilation and initialization; the twenty-five-minute sum does not prove fit.
+compilation and initialization. The new thirty-five-minute theoretical test
+allowance already exceeds that job limit before any setup: worst-case fit is
+not preserved, and a static partition does not prove actual fit.
 All eleven original jobs, their original predecessors, cache controls and job
 timeouts are preserved; the new jobs are additional required predecessors for
 YDB, isolated security, local stand, Terraform and directly for images.
@@ -360,9 +373,14 @@ pressure, not a demonstrated leaf hang or flake. Splitting those schedules does
 not itself qualify the new jobs' actual runtime. A subsequent Linux run's
 five-minute SEARCH-complement timeout naming a recently started ActiveBorrow
 test is likewise cumulative-binary evidence, not proof of a stuck leaf. Local
-measurements of the unchanged semantic families inform this five-way partition
-only; neither those timings nor their sums qualify the candidate or Linux CI.
-Fresh complete target execution and current exact-head CI must establish fit.
+measurements of the unchanged semantic families informed the earlier five-way
+partition only. Local citation timings of 114.782 seconds and the previous
+remainder's 41.89 seconds, and a historical Linux/local difference of about
+2.6 times, are planning observations only, not a predictive scaling ratio,
+evidence of a flake, or candidate/Linux qualification. Neither those timings
+nor their sums qualify this seven-way partition. Fresh complete target
+execution and a new exact-head run of all thirteen jobs must establish actual
+fit with each job's own timings, including setup and initialization.
 The theoretical runtime and SEARCH ceilings do not prove fit. Historical
 job timings, estimated headroom and the sum of separate focused tests are
 planning evidence, not qualification. Controlled SEARCH transport/identity/SQL evidence

@@ -240,7 +240,7 @@ func historicalConservativeFixtureV2(t *testing.T) (domain.ConfiguredInferencePr
 	t.Helper()
 	c, p, parent, tools, ops, current := conservativeFixtureV2(t)
 	scope := ops[0].Reservation.Operation.Scope
-	history := compactioncontext.HistoricalRunV2{Scope: scope, ConservativeMCP: current.ConservativeMCP}
+	history := compactioncontext.HistoricalRunV2{Policy: p.Clone(), Scope: scope, ConservativeMCP: current.ConservativeMCP}
 	for i, item := range ops {
 		projection := "retained_only"
 		switch i {
@@ -616,7 +616,7 @@ func TestConservativeV2CoveredOperationSourcesSurviveCanonicalProjection(t *test
 	operations = append(operations, compacted)
 	operations = append(operations, retainedModel(t, c, compacted, 5))
 	scope := operations[0].Reservation.Operation.Scope
-	h := compactioncontext.HistoricalRunV2{Scope: scope, ConservativeMCP: current.ConservativeMCP}
+	h := compactioncontext.HistoricalRunV2{Policy: p.Clone(), Scope: scope, ConservativeMCP: current.ConservativeMCP}
 	for i, item := range operations {
 		projection := "retained_only"
 		switch i {

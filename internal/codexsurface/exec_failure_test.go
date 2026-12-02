@@ -234,13 +234,37 @@ func TestExecFailureFailedKillSignalHasBoundedRetry(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("process-group contract is Unix-specific")
 	}
+	pidFile := filepath.Join(t.TempDir(), "descendant.pid")
 	config := execFixtureConfig(t, "ignore-term")
+	config.Environment = append(config.Environment, execFixturePIDFile+"="+pidFile)
 	config.Timeout = 30 * time.Millisecond
 	config.TerminationGrace = 40 * time.Millisecond
 	var processGroupID atomic.Int64
 	var suppressedKill atomic.Int32
+	var readinessChecked bool
+	var readyPID int
 	config.testSignalGroup = func(groupID int, signal probeProcessGroupSignal) bool {
 		processGroupID.Store(int64(groupID))
+		if signal == probeProcessGroupTerminate {
+			if !readinessChecked {
+				readinessChecked = true
+				// The short runner deadline may expire before the helper is
+				// scheduled. Its existing PID publication follows IgnoreTERM;
+				// acknowledge that state before delivering TERM. This bounded
+				// test-only signal seam leaves all runner time bounds intact.
+				data := waitForFixtureFile(pidFile, time.Second)
+				if len(data) == 0 {
+					data, _ = os.ReadFile(pidFile) // Recheck the deadline boundary.
+				}
+				pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+				if err == nil && pid > 0 {
+					readyPID = pid
+				}
+			}
+			if readyPID <= 0 {
+				return false // KILL and the original bounded cleanup still run.
+			}
+		}
 		if signal == probeProcessGroupKill && suppressedKill.CompareAndSwap(0, 1) {
 			return false
 		}
@@ -259,23 +283,34 @@ func TestExecFailureFailedKillSignalHasBoundedRetry(t *testing.T) {
 	select {
 	case got = <-finished:
 	case <-time.After(2 * time.Second):
-		// Cleanup also makes the regression case (the old unbounded wait)
-		// terminate, so the test cannot leak its helper process or goroutine.
-		if groupID := int(processGroupID.Load()); groupID > 0 {
-			_ = signalProbeProcessGroup(groupID, probeProcessGroupKill)
-		}
 		select {
-		case <-finished:
-		case <-time.After(time.Second):
+		case got = <-finished:
+		default:
+			// Cleanup also makes the regression case (the old unbounded
+			// wait) terminate without leaking its helper or goroutine.
+			if groupID := int(processGroupID.Load()); groupID > 0 {
+				_ = signalProbeProcessGroup(groupID, probeProcessGroupKill)
+			}
+			select {
+			case <-finished:
+			case <-time.After(time.Second):
+			}
+			t.Fatal("runner blocked after a failed guarded KILL signal")
 		}
-		t.Fatal("runner blocked after a failed guarded KILL signal")
 	}
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
-	if suppressedKill.Load() != 1 || !got.result.KillSent || !got.result.Deadline ||
+	if readyPID <= 0 {
+		t.Fatal("helper did not acknowledge IgnoreTERM before bounded teardown")
+	}
+	if suppressedKill.Load() != 1 || !got.result.TermSent || !got.result.KillSent || !got.result.Deadline ||
+		got.result.Cancelled || !got.result.Accepted || got.result.Classification != ExecClassCancelledAmbiguous ||
 		!got.result.DescendantsReaped {
 		t.Fatalf("bounded retry result = %+v, suppressed kills = %d", got.result, suppressedKill.Load())
+	}
+	if err := syscall.Kill(readyPID, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("descendant %d survived failed-signal retry: %v", readyPID, err)
 	}
 }
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 
-	"gitcode.com/urandon/sessionless/internal/canonicaloutput"
 	"gitcode.com/urandon/sessionless/internal/configuredinference"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/mcpadmission"
@@ -17,6 +16,7 @@ import (
 )
 
 type HistoricalRunV3 struct {
+	Policy        domain.AgentLoopPolicyV1
 	Version       uint32
 	Scope         domain.AttemptOperationScopeV1
 	Anchor        domain.SessionEventID
@@ -36,7 +36,7 @@ type projectedOperationV3 struct {
 
 func (route *contextRouteV3) historical(profile domain.ConfiguredInferenceProfileV1, old HistoricalRunV3, records []sessioncontext.EventPayload) ([]historicalFrameV1, []retainedSourceV1, error) {
 	deny := func() ([]historicalFrameV1, []retainedSourceV1, error) { return nil, nil, ErrCanonical }
-	if old.Version != 3 || old.Scope.Validate() != nil || old.Scope.TenantID != profile.TenantID || old.Scope.OwnerUserID != profile.OwnerUserID || len(records) == 0 || old.Scope.SessionID != records[0].Event.SessionID || old.Anchor.Validate() != nil || len(old.Operations) < 3 || len(old.Operations) > 12 || len(old.Projections) < 3 || len(old.Projections) > 9 || len(old.Projections)%2 != 1 || len(old.Tools) < 1 || len(old.Tools) > 4 || len(old.ModelCatalogs) < 2 || len(old.ModelCatalogs) > 8 {
+	if !historicalPolicyMatches(old.Policy, old.Scope) || old.Version != 3 || old.Scope.Validate() != nil || old.Scope.TenantID != profile.TenantID || old.Scope.OwnerUserID != profile.OwnerUserID || len(records) == 0 || old.Scope.SessionID != records[0].Event.SessionID || old.Anchor.Validate() != nil || len(old.Operations) < 3 || len(old.Operations) > 12 || len(old.Projections) < 3 || len(old.Projections) > 9 || len(old.Projections)%2 != 1 || len(old.Tools) < 1 || len(old.Tools) > 4 || len(old.ModelCatalogs) < 2 || len(old.ModelCatalogs) > 8 {
 		return deny()
 	}
 	witnesses := make(map[uint64]ToolWitnessV3)
@@ -118,7 +118,7 @@ func (route *contextRouteV3) historical(profile domain.ConfiguredInferenceProfil
 			if pending != nil {
 				return deny()
 			}
-			response, err := configuredinference.DecodeRetainedNormalizedDataV1(profile, r, o, item.Normalized)
+			response, err := configuredinference.DecodeSealedRetainedResponseV2(old.Policy.Backend.BackendProfileDigest, r, o, item.Normalized)
 			if response.Call != nil {
 				pending = response.Call // Clear on every subsequent denial path.
 			}
@@ -190,7 +190,7 @@ func (route *contextRouteV3) historical(profile domain.ConfiguredInferenceProfil
 	if pending != nil || len(witnesses) != 0 || len(projections) != 0 || searches < 1 || searches > 2 || catalogIndex != len(old.ModelCatalogs) {
 		return deny()
 	}
-	encoded, err := canonicaloutput.EncodeCompletionV1(old.Scope.RunID, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: MaxBytesV1}, ports.ExecutionResult{Summary: finalText, ToolEvents: tools}, canonicaloutput.ManifestIDV1(old.Scope.RunID))
+	encoded, err := historicalCompletion(old.Policy, old.Operations, finalText, tools)
 	if err != nil {
 		return deny()
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"gitcode.com/urandon/sessionless/internal/canonicaloutput"
+	"gitcode.com/urandon/sessionless/internal/configuredinference"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/ports"
 )
@@ -54,6 +55,9 @@ func (c *localTerminalCompletionV2) readRetained(ctx context.Context) (_ *ports.
 	defer clear(body)
 	// Account for the bounded decoded copy as well as the blob read itself.
 	if chargeOwnedAuthorityBody(ctx, uint64(len(body))) != nil {
+		return nil, domain.ErrMembershipDenied
+	}
+	if chargeLocalCitationResolution(ctx, entry.parent.Authority.HarnessBinding.AgentLoopPolicy, min(uint64(len(body)), uint64(384<<10))) != nil {
 		return nil, domain.ErrMembershipDenied
 	}
 	if p.capsuleVersion == 2 {
@@ -110,6 +114,34 @@ func (c *localTerminalCompletionV2) readRetained(ctx context.Context) (_ *ports.
 	if p.verifyCleanupRetained(ctx) != nil {
 		return nil, domain.ErrMembershipDenied
 	}
+	policy := entry.parent.Authority.HarnessBinding.AgentLoopPolicy
+	if policy == nil {
+		return nil, domain.ErrMembershipDenied
+	}
+	ops := make([]LocalCompactionOperationV1, len(capsule.Operations))
+	for i, item := range capsule.Operations {
+		ops[i] = LocalCompactionOperationV1{Reservation: item.Reservation, Observation: item.Observation, Response: item.NormalizedBody}
+	}
+	last := ops[len(ops)-1]
+	final, decodeErr := configuredinference.DecodeSealedRetainedTextV1(capsule.ProfileDigest, last.Reservation, last.Observation, last.Response)
+	if decodeErr != nil {
+		return nil, domain.ErrMembershipDenied
+	}
+	encoded, encodeErr := encodeLocalInstructionCompletion(c.run, p.parent.source.state.snapshot.Job.Job.Limits, policy.Clone(), ops, ports.ExecutionResult{Summary: final.Text}, c.manifest.ID)
+	if encodeErr != nil {
+		return nil, domain.ErrMembershipDenied
+	}
+	defer encoded.Release()
+	if len(encoded.Events()) != len(c.drafts) {
+		return nil, domain.ErrMembershipDenied
+	}
+	for i, event := range encoded.Events() {
+		draft, err := canonicaloutput.PlanEventDraftV1(c.run, event.ID, event.Kind, event.Payload, c.drafts[i].CreatedAt)
+		draft.DisplayText = event.DisplayText
+		if err != nil || !reflect.DeepEqual(draft, c.drafts[i]) {
+			return nil, domain.ErrMembershipDenied
+		}
+	}
 	return c.readCanonicalMaterials(ctx)
 }
 
@@ -138,7 +170,7 @@ func (c *localTerminalCompletionV2) readRetainedV3(ctx context.Context, body []b
 		}
 		ops[i] = LocalCompactionOperationV1{Reservation: item.Reservation, Observation: item.Observation, Response: item.NormalizedBody}
 	}
-	encoded, err := buildLocalCanonicalPlanV3(c.run, p.parent.source.state.snapshot.Job.Job.Limits, capsule.ProfileDigest, nil, p.parent.entry.source, ops, capsule.Consents, capsule.ModelCatalogs, c.manifest.ID)
+	encoded, err := buildLocalCanonicalPlanV3(c.run, p.parent.source.state.snapshot.Job.Job.Limits, p.parent.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), capsule.ProfileDigest, nil, p.parent.entry.source, ops, capsule.Consents, capsule.ModelCatalogs, c.manifest.ID)
 	if err != nil {
 		return deny()
 	}

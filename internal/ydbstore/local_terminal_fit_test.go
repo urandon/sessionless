@@ -350,14 +350,14 @@ func TestLocalTerminalFitUpperDominatesAndFirstOver(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, err := localTerminalProspectiveBytes(h.source.state.snapshot.Job.Run, pd, nil, op, 0, domain.MaxTerminalCapsuleBytesV1)
+		n, err := localTerminalProspectiveBytes(h.source.state.snapshot.Job.Run, h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 0, domain.MaxTerminalCapsuleBytesV1)
 		if err != nil || n < uint64(len(p.capsule)) {
 			t.Fatalf("upper=%d actual=%d err=%v", n, len(p.capsule), err)
 		}
-		if got, err := localTerminalProspectiveBytes(h.source.state.snapshot.Job.Run, pd, nil, op, 0, n); err != nil || got != n {
+		if got, err := localTerminalProspectiveBytes(h.source.state.snapshot.Job.Run, h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 0, n); err != nil || got != n {
 			t.Fatalf("exact prospective capacity: got=%d want=%d err=%v", got, n, err)
 		}
-		if _, err := localTerminalProspectiveBytes(h.source.state.snapshot.Job.Run, pd, nil, op, 0, n-1); !errors.Is(err, ErrTerminalCapacity) {
+		if _, err := localTerminalProspectiveBytes(h.source.state.snapshot.Job.Run, h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 0, n-1); !errors.Is(err, ErrTerminalCapacity) {
 			t.Fatalf("first-over=%d: %v", n-1, err)
 		}
 		if errors.Is(ErrTerminalCapacity, domain.ErrMembershipDenied) {
@@ -378,15 +378,15 @@ func TestLocalTerminalFitCompactionIncludesSuccessor(t *testing.T) {
 			t.Fatal(err)
 		}
 		run := h.source.state.snapshot.Job.Run
-		small, err := localTerminalProspectiveBytes(run, pd, nil, op, 4096, domain.MaxTerminalCapsuleBytesV1)
+		small, err := localTerminalProspectiveBytes(run, h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 4096, domain.MaxTerminalCapsuleBytesV1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		full, err := localTerminalProspectiveBytes(run, pd, nil, op, 64<<10, domain.MaxTerminalCapsuleBytesV1)
+		full, err := localTerminalProspectiveBytes(run, h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 64<<10, domain.MaxTerminalCapsuleBytesV1)
 		if err != nil || full <= small {
 			t.Fatalf("mandatory MODEL absent: small=%d full=%d err=%v", small, full, err)
 		}
-		if _, err := localTerminalProspectiveBytes(run, pd, nil, op, 64<<10, small); !errors.Is(err, ErrTerminalCapacity) {
+		if _, err := localTerminalProspectiveBytes(run, h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, op, 64<<10, small); !errors.Is(err, ErrTerminalCapacity) {
 			t.Fatalf("summarizer-only capacity admitted larger successor: %v", err)
 		}
 	})

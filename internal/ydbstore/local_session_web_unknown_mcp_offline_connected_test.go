@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"gitcode.com/urandon/sessionless/internal/canonicaloutput"
+	"gitcode.com/urandon/sessionless/internal/compactioncontext"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/mcpadmission"
 	"gitcode.com/urandon/sessionless/internal/ports"
@@ -102,7 +103,7 @@ func runUnknownMCPFailureWeb(t *testing.T, options unknownMCPWebOptions) {
 		wantModels = 2
 	}
 	model := newOfflineModelChainPeer(t, wantModels)
-	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint())
+	seed := ydbstore.NewLocalWebManagerSeed(t, model.endpoint(), compactioncontext.InstructionVersionV1)
 	profile, err := seed.Source.Configuration()
 	if err != nil {
 		t.Fatal("original installed MODEL profile", err)

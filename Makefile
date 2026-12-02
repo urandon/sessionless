@@ -251,7 +251,9 @@ test-search-offline: prepare
 	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(NormalQueued|ActiveBorrow)' ./internal/ydbstore
 	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(TwoProductive|IdentityV2Revision)' ./internal/ydbstore
 	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline(CurrentAuthority|SourceAndCallerClosure)' ./internal/ydbstore
-	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline' -skip='^TestLocalSessionWebSearchOffline(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure)' ./internal/ydbstore
+	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOfflineCitations(OriginalProducer|CurrentIdentityV2)' ./internal/ydbstore
+	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOfflineCitations' -skip='^TestLocalSessionWebSearchOfflineCitations(OriginalProducer|CurrentIdentityV2)' ./internal/ydbstore
+	go test -race -count=1 -shuffle=194195 -timeout=5m -tags=sessionless_search_offline -overlay=test/search-offline-overlay.json -run='^TestLocalSessionWebSearchOffline' -skip='^TestLocalSessionWebSearchOffline(FailureTails|NormalQueued|ActiveBorrow|TwoProductive|IdentityV2Revision|CurrentAuthority|SourceAndCallerClosure|Citations)' ./internal/ydbstore
 
 # Additive test instrumentation only: neither normal Go package exposes a
 # resolver/dialer/CA override. The overlay must never replace an existing file.

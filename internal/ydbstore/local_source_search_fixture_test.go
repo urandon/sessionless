@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gitcode.com/urandon/sessionless/internal/compactioncontext"
+	"gitcode.com/urandon/sessionless/internal/configuredinference"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/localoperator"
 	"gitcode.com/urandon/sessionless/internal/ports"
@@ -32,7 +33,7 @@ type LocalSearchSourceFixture struct {
 	installation  *originalLocalRecoveryFixture
 }
 
-func NewLocalSearchSourceFixture(t *testing.T, modelBaseURL string, grantExpiry time.Time) *LocalSearchSourceFixture {
+func NewLocalSearchSourceFixture(t *testing.T, modelBaseURL string, grantExpiry time.Time, instructionVersion string) *LocalSearchSourceFixture {
 	t.Helper()
 	root, _, m := localOperatorFiles(t)
 	executable, err := os.Executable()
@@ -56,7 +57,15 @@ func NewLocalSearchSourceFixture(t *testing.T, modelBaseURL string, grantExpiry 
 	c.WorkerExecutableDigest, c.LocalHostIdentityDigest, c.LocalNetworkNamespaceIdentityDigest = identity.WorkerExecutableDigest, identity.LocalHostIdentityDigest, identity.LocalNetworkNamespaceIdentityDigest
 	p.Substrate.OuterHarnessArtifactDigest, p.Substrate.LocalHostIdentityDigest, p.Substrate.LocalNetworkNamespaceIdentityDigest = identity.WorkerExecutableDigest, identity.LocalHostIdentityDigest, identity.LocalNetworkNamespaceIdentityDigest
 	p.Substrate.EgressProxyArtifactDigest, p.Substrate.EgressProxyIdentityDigest = identity.WorkerExecutableDigest, connector
-	p.InstructionVersion, p.CompactionPolicyDigest = compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1()
+	p.InstructionVersion = instructionVersion
+	switch instructionVersion {
+	case compactioncontext.InstructionVersionV1:
+		p.CompactionPolicyDigest = compactioncontext.CompactionPolicyDigestV1()
+	case configuredinference.CitedAnswerInstructionVersionV1:
+		p.CompactionPolicyDigest = compactioncontext.CitedCompactionPolicyDigestV1()
+	default:
+		t.Fatal("explicit supported pre-intake instruction version required")
+	}
 	p.CostCeiling.MaxPreEffectDurationPerDelivery = 10 * time.Second
 	c.Limits.OperationTimeout, p.Limits.MaxNetworkOperationDuration = 5*time.Second, 5*time.Second
 	// This original pre-intake profile deliberately has a small result ceiling:
@@ -200,7 +209,7 @@ func (f *LocalSearchSourceFixture) PublishPackage(t *testing.T, scope domain.Att
 }
 
 func TestLocalSourceSearchFixtureActualPublicationAndReopen(t *testing.T) {
-	f := NewLocalSearchSourceFixture(t, "http://127.0.0.1:11434/v1", time.Time{})
+	f := NewLocalSearchSourceFixture(t, "http://127.0.0.1:11434/v1", time.Time{}, compactioncontext.InstructionVersionV1)
 	pkg := f.PublishPackage(t, localSearchScope(f.Receipt.Profile, "source-factory"))
 	if len(pkg.Source.Spending) != 4 || f.Source.VerifyOwnedAttemptEffectSource(pkg.Source) != nil || len(f.installation.sql.fundingHeads) != 4 || len(f.installation.sql.fundingAudits) != 4 {
 		t.Fatal("factory did not produce four actual original publications")

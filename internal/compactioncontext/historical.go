@@ -11,6 +11,7 @@ import (
 // capsule, admitted canonical anchor and complete retained closure. This value
 // neither attests those checks nor restores the old Run's execution authority.
 type HistoricalRunV1 struct {
+	Policy     domain.AgentLoopPolicyV1
 	Scope      domain.AttemptOperationScopeV1
 	Anchor     domain.SessionEventID
 	Operations []HistoricalOperationV1
@@ -24,7 +25,7 @@ type HistoricalOperationV1 struct {
 }
 
 func historicalFrames(profile domain.ConfiguredInferenceProfileV1, run HistoricalRunV1, session domain.SessionID) ([]historicalFrameV1, []retainedSourceV1, error) {
-	if run.Scope.Validate() != nil || run.Scope.TenantID != profile.TenantID || run.Scope.OwnerUserID != profile.OwnerUserID || run.Scope.SessionID != session || run.Anchor.Validate() != nil || len(run.Operations) == 0 || len(run.Operations) > 12 {
+	if !historicalPolicyMatches(run.Policy, run.Scope) || run.Scope.Validate() != nil || run.Scope.TenantID != profile.TenantID || run.Scope.OwnerUserID != profile.OwnerUserID || run.Scope.SessionID != session || run.Anchor.Validate() != nil || len(run.Operations) == 0 || len(run.Operations) > 12 {
 		return nil, nil, ErrCanonical
 	}
 	var frames []historicalFrameV1
@@ -57,7 +58,7 @@ func historicalFrames(profile domain.ConfiguredInferenceProfileV1, run Historica
 		if pending != nil {
 			return nil, nil, ErrCanonical
 		}
-		response, err := configuredinference.DecodeRetainedNormalizedDataV1(profile, r, o, item.Normalized)
+		response, err := configuredinference.DecodeSealedRetainedResponseV2(run.Policy.Backend.BackendProfileDigest, r, o, item.Normalized)
 		if err != nil || (response.Stop != configuredinference.StopFinalV1 && (response.Stop != configuredinference.StopToolV1 || response.Call == nil)) {
 			return nil, nil, ErrCanonical
 		}

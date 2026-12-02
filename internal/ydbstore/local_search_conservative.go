@@ -33,10 +33,16 @@ func (entry *LocalInvocationEntryV1) findOriginalSearch(sequence uint64) *localP
 	}
 	m := entry.preparedSearch.Load()
 	for depth := 0; m != nil && depth < 2; depth, m = depth+1, m.previous {
-		if m.self != m || m.entry != entry || !m.prepared || m.pending == nil || m.pending.self != m.pending || m.pending.entry != entry || m.conservative == nil {
+		if m.self != m || m.entry != entry || m.pending == nil || m.pending.self != m.pending || m.pending.entry != entry || m.conservative == nil {
 			return nil
 		}
 		if m.operation.Sequence == sequence {
+			// Early publication retains custody while a later holder is being
+			// prepared. That head cannot resolve itself, but must not hide an
+			// earlier prepared original during the same final current rejoin.
+			if !m.prepared {
+				return nil
+			}
 			return m
 		}
 	}

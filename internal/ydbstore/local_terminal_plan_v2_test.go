@@ -69,7 +69,7 @@ func TestLocalTerminalPlanV2CurrentAndSealedCorrespondence(t *testing.T) {
 		pd, _ := f.actual.config.Digest()
 		manifest := canonicaloutput.ManifestIDV1(run.ID)
 		limits := domain.ProductLimits{MaxToolEvents: 2, MaxToolEventBytes: 4096} // codec DATA cap, not an installed admission
-		current, err := buildLocalCanonicalPlanV2(run, limits, pd, &f.actual.config, ops, manifest)
+		current, err := buildLocalCanonicalPlanV2(run, limits, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, &f.actual.config, ops, manifest)
 		if err != nil {
 			t.Fatal("current typed correspondence", err)
 		}
@@ -82,7 +82,7 @@ func TestLocalTerminalPlanV2CurrentAndSealedCorrespondence(t *testing.T) {
 			clear(ops[i].Request)
 			ops[i].Request = nil
 		}
-		sealed, err := buildLocalCanonicalPlanV2(run, limits, pd, nil, ops, manifest)
+		sealed, err := buildLocalCanonicalPlanV2(run, limits, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, nil, ops, manifest)
 		if err != nil {
 			t.Fatal("request-free sealed correspondence", err)
 		}
@@ -90,7 +90,7 @@ func TestLocalTerminalPlanV2CurrentAndSealedCorrespondence(t *testing.T) {
 		if !reflect.DeepEqual(want, sealed.Events()) {
 			t.Fatal("historical DATA produced different canonical bytes/IDs")
 		}
-		if invalid, err := buildLocalCanonicalPlanV2(run, limits, pd, &f.actual.config, ops, manifest); err == nil || invalid != nil {
+		if invalid, err := buildLocalCanonicalPlanV2(run, limits, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, &f.actual.config, ops, manifest); err == nil || invalid != nil {
 			t.Fatal("erased requests accepted as current original schema proof")
 		}
 	})
@@ -119,7 +119,7 @@ func TestLocalTerminalPlanV2DeniesCorruptionAndCapacity(t *testing.T) {
 				case "profile":
 					pd = "not-a-profile"
 				}
-				plan, err := buildLocalCanonicalPlanV2(run, limits, pd, &f.actual.config, ops, canonicaloutput.ManifestIDV1(run.ID))
+				plan, err := buildLocalCanonicalPlanV2(run, limits, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, &f.actual.config, ops, canonicaloutput.ManifestIDV1(run.ID))
 				if err == nil || plan != nil {
 					t.Fatal("corrupt/unbounded typed plan accepted")
 				}

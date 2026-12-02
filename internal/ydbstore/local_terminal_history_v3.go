@@ -105,7 +105,10 @@ func validateHistoricalCapsuleDataV3(v localTerminalHistorySnapshot, c localReta
 	if charged != c.Accounting.ConsentReservedBytes || !reflect.DeepEqual(baseline, v.Accounting) {
 		return deny()
 	}
-	encoded, err := buildLocalCanonicalPlanV3(run, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: domain.MaxTerminalCapsuleBytesV1}, c.ProfileDigest, nil, v.Admission.Source, ops, c.Consents, c.ModelCatalogs, v.Manifest.ID)
+	if v.Parent.Authority.HarnessBinding.AgentLoopPolicy == nil {
+		return deny()
+	}
+	encoded, err := buildLocalCanonicalPlanV3(run, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: domain.MaxTerminalCapsuleBytesV1}, v.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), c.ProfileDigest, nil, v.Admission.Source, ops, c.Consents, c.ModelCatalogs, v.Manifest.ID)
 	if err != nil {
 		return deny()
 	}

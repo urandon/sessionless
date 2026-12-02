@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"gitcode.com/urandon/sessionless/internal/compactioncontext"
+	"gitcode.com/urandon/sessionless/internal/configuredinference"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/localoperator"
 	"gitcode.com/urandon/sessionless/internal/ports"
@@ -33,7 +34,7 @@ import (
 
 // This is installation DATA, not the rich running fixture. Only the original
 // profile is published. In particular no Attempt or spending grant exists.
-func newWebManagerInstallation(t *testing.T, endpoint string) *originalLocalRecoveryFixture {
+func newWebManagerInstallation(t *testing.T, endpoint string, instructionVersion string) *originalLocalRecoveryFixture {
 	t.Helper()
 	root, _, manifest := localOperatorFiles(t)
 	exe, err := os.Executable()
@@ -59,7 +60,15 @@ func newWebManagerInstallation(t *testing.T, endpoint string) *originalLocalReco
 	p.Substrate.EgressProxyArtifactDigest, p.Substrate.EgressProxyIdentityDigest = identity.WorkerExecutableDigest, connector
 	p.CostCeiling.MaxPreEffectDurationPerDelivery = 10 * time.Second
 	c.Limits.OperationTimeout, p.Limits.MaxNetworkOperationDuration = 5*time.Second, 5*time.Second
-	p.InstructionVersion, p.CompactionPolicyDigest = compactioncontext.InstructionVersionV1, compactioncontext.CompactionPolicyDigestV1()
+	p.InstructionVersion = instructionVersion
+	switch instructionVersion {
+	case compactioncontext.InstructionVersionV1:
+		p.CompactionPolicyDigest = compactioncontext.CompactionPolicyDigestV1()
+	case configuredinference.CitedAnswerInstructionVersionV1:
+		p.CompactionPolicyDigest = compactioncontext.CitedCompactionPolicyDigestV1()
+	default:
+		t.Fatal("explicit supported pre-intake instruction version required")
+	}
 	calibration, err := json.Marshal(map[string]any{"version": 1, "algorithm": "utf8_affine.v1", "input_domain": "chat_completions_text.v1", "tenant_id": c.TenantID, "owner_user_id": c.OwnerUserID, "model_vendor_id": c.ModelVendorID, "model_id": c.ModelID, "response_model_ids": c.ResponseModelIDs, "server_id": c.ServerID, "server_version": c.ServerVersion, "protocol": c.NativeProtocolVersion, "chat_template_digest": c.ChatTemplateDigest, "estimator_version": c.TokenEstimatorVersion, "capability_evidence_digest": c.CapabilityEvidence.Digest, "model_window_tokens": c.ModelWindowTokens, "max_wire_bytes": c.Limits.RequestBytes, "max_messages": c.Limits.Messages, "max_tools": c.Limits.Tools, "byte_numerator": 1, "byte_denominator": 1, "fixed_tokens": 1, "message_tokens": 1, "tool_tokens": 1})
 	if err != nil {
 		t.Fatal(err)
@@ -169,6 +178,7 @@ type webManagerSQL struct {
 	modelTailFaults          int
 	mcpTailFault             string
 	mcpTailFaults            int
+	noSearchCredentialReads  LocalWebManagerNoSearchCredentialReads
 }
 
 func (f *webManagerSQL) Connect(context.Context) (driver.Conn, error) { return f, nil }
@@ -245,6 +255,13 @@ func (f *webManagerSQL) QueryContext(ctx context.Context, s string, args []drive
 			f.lastError = err.Error()
 		}
 	}()
+	// Observation only, serialized by the fixture's existing sole DB connection.
+	if s == providerCredentialReadSQL {
+		f.noSearchCredentialReads.ProviderCredentialReads++
+	}
+	if s == ownedConsentReadSQL {
+		f.noSearchCredentialReads.SearchConsentReads++
+	}
 	flat := canonicalJoinSQL(s)
 	if s == "SELECT CurrentUtcTimestamp()" {
 		f.callStatements = 0
@@ -651,6 +668,10 @@ func (f *webManagerSQL) ExecContext(ctx context.Context, s string, args []driver
 		}
 	}()
 	flat := canonicalJoinSQL(s)
+	// Observe only the actual consent mutation, never retention NULL guards.
+	if strings.HasPrefix(flat, "UPDATE attempt_effect_reservations SET web_search_consent_record=") {
+		f.noSearchCredentialReads.SearchConsentWrites++
+	}
 	f.callStatements++
 	if len(f.callTrace) < 40 {
 		f.callTrace = append(f.callTrace, flat)
@@ -798,9 +819,9 @@ type LocalWebManagerSeed struct {
 	peer    *webManagerSQL
 }
 
-func NewLocalWebManagerSeed(t *testing.T, endpoint string) *LocalWebManagerSeed {
+func NewLocalWebManagerSeed(t *testing.T, endpoint string, instructionVersion string) *LocalWebManagerSeed {
 	t.Helper()
-	original := newWebManagerInstallation(t, endpoint)
+	original := newWebManagerInstallation(t, endpoint, instructionVersion)
 	p := original.receipt.Profile
 	at := original.sql.at
 	scope := domain.AttemptExecutionSourceScopeV1{TenantID: p.Locator.TenantID, OwnerUserID: p.Locator.OwnerUserID, SessionID: "session-web-manager"}
@@ -866,6 +887,29 @@ func (s *LocalWebManagerSeed) Empty() bool {
 func (s *LocalWebManagerSeed) FundingCounts() (int, int) {
 	return len(s.peer.install.sql.fundingHeads), len(s.peer.install.sql.fundingAudits)
 }
+
+// Cumulative scalar observation only. The existing sole-connection observer
+// waits for in-flight SQL/rollback to finish; it issues no query or mutation.
+type LocalWebManagerNoSearchCredentialReads struct {
+	ProviderCredentialReads, SearchConsentReads, SearchConsentWrites uint64
+}
+
+func (s *LocalWebManagerSeed) NoSearchCredentialReads(t *testing.T) LocalWebManagerNoSearchCredentialReads {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, err := canonicalFixtureObserverConnection(ctx, s.DB)
+	if err != nil {
+		t.Fatal("passive Web fixture counter observer", err)
+	}
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Error("passive Web fixture observer close", err)
+		}
+	}()
+	return s.peer.noSearchCredentialReads
+}
+
 func (s *LocalWebManagerSeed) LastError() string { return s.peer.lastError }
 func (s *LocalWebManagerSeed) LastCommitStatements() []string {
 	return append([]string(nil), s.peer.lastCommitTrace...)

@@ -121,13 +121,35 @@ func prepareMediaInput(input *attachedworkerdaemon.VerifiedAttachedInputV1) (_ *
 			return nil, ErrContract
 		}
 		if record.Event.Kind == domain.SessionEventAssistantMessage {
-			var value struct {
-				Schema             string `json:"schema"`
-				Summary            string `json:"summary"`
-				ArtifactManifestID string `json:"artifact_manifest_id"`
+			var tag struct {
+				Schema string `json:"schema"`
 			}
-			if decodeMediaExact(record.Payload, &value) != nil || value.Schema != "sessionless.assistant-message.v1" || !validMediaText([]byte(value.Summary)) || value.Summary == "" ||
-				!appendFrame(struct{ Role, Text string }{"assistant", value.Summary}) {
+			if json.Unmarshal(record.Payload, &tag) != nil {
+				return nil, ErrContract
+			}
+			var summary string
+			if tag.Schema == domain.CitedAssistantMessageSchemaV2 {
+				// The shared strict payload decoder interprets DATA only. Bind
+				// its historical Run to this exact canonical record, not to the
+				// next attached Run; neither metadata nor this frame grants new
+				// source provenance or execution permission.
+				value, err := domain.DecodeCitedAssistantMessageV2(record.Payload, domain.CitedAnswerBytesV1, maxInstructionBytes)
+				if err != nil || record.Event.RunID == nil || value.Citations.RunID != *record.Event.RunID {
+					return nil, ErrContract
+				}
+				summary = value.Summary
+			} else {
+				var value struct {
+					Schema             string `json:"schema"`
+					Summary            string `json:"summary"`
+					ArtifactManifestID string `json:"artifact_manifest_id"`
+				}
+				if decodeMediaExact(record.Payload, &value) != nil || value.Schema != "sessionless.assistant-message.v1" {
+					return nil, ErrContract
+				}
+				summary = value.Summary
+			}
+			if !validMediaText([]byte(summary)) || summary == "" || !appendFrame(struct{ Role, Text string }{"assistant", summary}) {
 				return nil, ErrContract
 			}
 			continue

@@ -21,7 +21,7 @@ func terminalFitV2ActualCapsule(t *testing.T, f *compactionSourceFixture, run do
 	t.Helper()
 	pd, _ := f.actual.config.Digest()
 	manifest := domain.ArtifactManifest{ID: canonicaloutput.ManifestIDV1(run.ID), TenantID: run.TenantID, RunID: run.ID, CreatedAt: f.parent.graph.at}
-	encoded, err := buildLocalCanonicalPlanV2(run, f.entry.preparedMCP.Load().source.state.snapshot.Job.Job.Limits, pd, &f.actual.config, ops, manifest.ID)
+	encoded, err := buildLocalCanonicalPlanV2(run, f.entry.preparedMCP.Load().source.state.snapshot.Job.Job.Limits, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, &f.actual.config, ops, manifest.ID)
 	if err != nil {
 		t.Fatal("actual canonical codec DATA", err)
 	}
@@ -66,18 +66,18 @@ func TestLocalTerminalFitV2SameSerializerDominatesActualAndExactBoundary(t *test
 		product := f.entry.preparedMCP.Load().source.state.snapshot.Job.Job.Limits
 		before := f.canonical.calls
 		for _, i := range []int{1, 2} {
-			n, err := localTerminalProspectiveBytesV2(run, product, pd, f.actual.config, f.entry.source, ops[:i], ops[i].Reservation.Operation, f.actual.config.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1)
+			n, err := localTerminalProspectiveBytesV2(run, product, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, f.actual.config, f.entry.source, ops[:i], ops[i].Reservation.Operation, f.actual.config.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1)
 			if err != nil || n < uint64(len(actual)) {
 				t.Fatalf("complete V2 prospective upper: op=%d upper=%d actual=%d err=%v", i+1, n, len(actual), err)
 			}
 			if n > f.entry.terminalOutputs.CapsuleLimit() {
 				t.Fatalf("original precharged capsule cap cannot represent admitted fixture: upper=%d cap=%d", n, f.entry.terminalOutputs.CapsuleLimit())
 			}
-			exact, err := localTerminalProspectiveBytesV2(run, product, pd, f.actual.config, f.entry.source, ops[:i], ops[i].Reservation.Operation, f.actual.config.Limits.ResponseBytes, n)
+			exact, err := localTerminalProspectiveBytesV2(run, product, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, f.actual.config, f.entry.source, ops[:i], ops[i].Reservation.Operation, f.actual.config.Limits.ResponseBytes, n)
 			if err != nil || exact != n {
 				t.Fatalf("exact prospective boundary: op=%d got=%d want=%d err=%v", i+1, exact, n, err)
 			}
-			if _, err := localTerminalProspectiveBytesV2(run, product, pd, f.actual.config, f.entry.source, ops[:i], ops[i].Reservation.Operation, f.actual.config.Limits.ResponseBytes, n-1); !errors.Is(err, ErrTerminalCapacity) {
+			if _, err := localTerminalProspectiveBytesV2(run, product, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, f.actual.config, f.entry.source, ops[:i], ops[i].Reservation.Operation, f.actual.config.Limits.ResponseBytes, n-1); !errors.Is(err, ErrTerminalCapacity) {
 				t.Fatalf("first-over prospective cap: op=%d err=%v", i+1, err)
 			}
 		}
@@ -134,7 +134,7 @@ func TestLocalTerminalFitV2OriginalCanonicalToolBudgetBeforeSend(t *testing.T) {
 				limits.MaxToolEventBytes = 0
 				limits.MaxTurns = 0
 			}
-			_, err := localTerminalProspectiveBytesV2(run, limits, pd, f.actual.config, f.entry.source, ops[:1], pending, f.actual.config.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1)
+			_, err := localTerminalProspectiveBytesV2(run, limits, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, f.actual.config, f.entry.source, ops[:1], pending, f.actual.config.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1)
 			if (err == nil) != (mode == "exact") {
 				t.Errorf("canonical tool count/byte admission: mode=%s bytes=%d err=%v", mode, exact, err)
 			}
@@ -190,7 +190,7 @@ func TestLocalTerminalFitV2RejectsDriftingSourceAndPair(t *testing.T) {
 					future.Scope.FenceToken++
 				}
 				before := f.canonical.calls
-				if _, err := localTerminalProspectiveBytesV2(run, product, pd, f.actual.config, source, prefix, future, f.actual.config.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1); err == nil {
+				if _, err := localTerminalProspectiveBytesV2(run, product, f.entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), pd, f.actual.config, source, prefix, future, f.actual.config.Limits.ResponseBytes, domain.MaxTerminalCapsuleBytesV1); err == nil {
 					t.Fatalf("drifting future/pair admitted: %s", mode)
 				}
 				if before != f.canonical.calls {

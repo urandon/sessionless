@@ -17,7 +17,7 @@ import (
 // issuer and conservative funding witness. Historical callers must authenticate
 // the exact V2 capsule and successful terminal seal before decoding DATA.
 // A nil profile never reconstructs a current request or grants tool execution.
-func buildLocalCanonicalPlanV2(run domain.Run, limits domain.ProductLimits, profileDigest string, profile *domain.ConfiguredInferenceProfileV1, ops []LocalCompactionOperationV1, manifest domain.ArtifactManifestID) (*canonicaloutput.PlanV1, error) {
+func buildLocalCanonicalPlanV2(run domain.Run, limits domain.ProductLimits, policy domain.AgentLoopPolicyV1, profileDigest string, profile *domain.ConfiguredInferenceProfileV1, ops []LocalCompactionOperationV1, manifest domain.ArtifactManifestID) (*canonicaloutput.PlanV1, error) {
 	deny := func() (*canonicaloutput.PlanV1, error) { return nil, domain.ErrMembershipDenied }
 	if len(ops) < 3 || len(ops) > 12 || domain.ValidateSHA256Digest("terminal.profile", profileDigest) != nil {
 		return deny()
@@ -123,5 +123,5 @@ func buildLocalCanonicalPlanV2(run domain.Run, limits domain.ProductLimits, prof
 	if pending != nil || len(result.ToolEvents) == 0 {
 		return deny()
 	}
-	return canonicaloutput.EncodeCompletionV1(run.ID, limits, result, manifest)
+	return encodeLocalInstructionCompletion(run, limits, policy, ops, result, manifest)
 }

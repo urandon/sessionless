@@ -98,7 +98,10 @@ func validateHistoricalCapsuleDataV2(v localTerminalHistorySnapshot, c localReta
 	}
 	// Finite historical wire-decoding ceilings, not a current product budget.
 	// The original writer had to meet its lower admitted Job.Limits before I/O.
-	encoded, err := buildLocalCanonicalPlanV2(run, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: domain.MaxTerminalCapsuleBytesV1}, c.ProfileDigest, nil, ops, v.Manifest.ID)
+	if v.Parent.Authority.HarnessBinding.AgentLoopPolicy == nil {
+		return deny()
+	}
+	encoded, err := buildLocalCanonicalPlanV2(run, domain.ProductLimits{MaxToolEvents: 8, MaxToolEventBytes: domain.MaxTerminalCapsuleBytesV1}, v.Parent.Authority.HarnessBinding.AgentLoopPolicy.Clone(), c.ProfileDigest, nil, ops, v.Manifest.ID)
 	if err != nil {
 		return deny()
 	}

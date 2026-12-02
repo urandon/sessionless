@@ -189,6 +189,13 @@ func (h *LocalTerminalV1) PrepareOutput(ctx context.Context) (_ *LocalPreparedOu
 		return deny()
 	}
 	var encoded *canonicaloutput.PlanV1
+	policy := h.entry.parent.Authority.HarnessBinding.AgentLoopPolicy
+	if policy == nil {
+		return deny()
+	}
+	if chargeLocalCitationResolution(call, policy, normalized) != nil {
+		return deny()
+	}
 	var catalogs []compactioncontext.ModelCatalogV3
 	var consents []domain.WebSearchConsentStateV1
 	if hasSearch {
@@ -202,11 +209,11 @@ func (h *LocalTerminalV1) PrepareOutput(ctx context.Context) (_ *LocalPreparedOu
 		if e != nil {
 			return deny()
 		}
-		encoded, e = buildLocalCanonicalPlanV3(run, s.state.snapshot.Job.Job.Limits, pd, &profile, h.entry.source, ops, consents, catalogs, manifest.ID)
+		encoded, e = buildLocalCanonicalPlanV3(run, s.state.snapshot.Job.Job.Limits, policy.Clone(), pd, &profile, h.entry.source, ops, consents, catalogs, manifest.ID)
 	} else if hasMCP {
-		encoded, e = buildLocalCanonicalPlanV2(run, s.state.snapshot.Job.Job.Limits, pd, &profile, ops, manifest.ID)
+		encoded, e = buildLocalCanonicalPlanV2(run, s.state.snapshot.Job.Job.Limits, policy.Clone(), pd, &profile, ops, manifest.ID)
 	} else {
-		encoded, e = canonicaloutput.EncodeCompletionV1(run.ID, s.state.snapshot.Job.Job.Limits, ports.ExecutionResult{Summary: answer}, manifest.ID)
+		encoded, e = encodeLocalInstructionCompletion(run, s.state.snapshot.Job.Job.Limits, policy.Clone(), ops, ports.ExecutionResult{Summary: answer}, manifest.ID)
 	}
 	if e != nil {
 		return deny()

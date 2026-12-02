@@ -29,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"gitcode.com/urandon/sessionless/internal/compactioncontext"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/localcontrolplane"
 	"gitcode.com/urandon/sessionless/internal/localoperator"
@@ -367,9 +368,9 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 	model, search := newSearchLoopPeer(t, true, attempts, failureMode), newSearchLoopPeer(t, false, attempts, failureMode)
 	var seed *ydbstore.LocalSearchWebSeed
 	if identityProvider == "" {
-		seed = ydbstore.NewLocalSearchWebSeed(t, model.server.URL+"/v1", grantExpiry)
+		seed = ydbstore.NewLocalSearchWebSeed(t, model.server.URL+"/v1", grantExpiry, compactioncontext.InstructionVersionV1)
 	} else {
-		seed = ydbstore.NewLocalSearchWebSeedWithIdentityV2(t, model.server.URL+"/v1", grantExpiry, identityProvider)
+		seed = ydbstore.NewLocalSearchWebSeedWithIdentityV2(t, model.server.URL+"/v1", grantExpiry, compactioncontext.InstructionVersionV1, identityProvider)
 	}
 	var pendingBoundary <-chan time.Time
 	if authorityMutation == "boundary_deny" {

@@ -258,8 +258,8 @@ func TestToolPairRetainedHistoricalFramesRemainData(t *testing.T) {
 	oldScope := ops[0].Reservation.Operation.Scope
 	anchor := assistantRecord(t, 11, string(oldScope.RunID))
 	records := append(generationRecords(t), anchor, userRecord(t, 12))
+	history := compactioncontext.HistoricalRunV1{Policy: p.Clone(), Scope: oldScope, Anchor: anchor.Event.ID}
 	p.RunID, p.AttemptID = "next-run", "next-attempt"
-	history := compactioncontext.HistoricalRunV1{Scope: oldScope, Anchor: anchor.Event.ID}
 	for i, item := range ops {
 		projection := "retained_only"
 		if i == 0 {

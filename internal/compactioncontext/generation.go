@@ -151,6 +151,7 @@ func buildGenerationSourceV1(profile domain.ConfiguredInferenceProfileV1, limits
 
 func buildGenerationSource(profile domain.ConfiguredInferenceProfileV1, limits domain.ConfiguredInferenceLimitsV1, policy domain.AgentLoopPolicyV1,
 	sourceDigest string, records []sessioncontext.EventPayload, operations []CompletedOperationV1, parent *ParentV1, tools []configuredinference.ToolV1, history []HistoricalRunV1, route *contextRouteV2, searchRoute *contextRouteV3) (*generationSourceV1, error) {
+	_, bundle, instructionErr := instructionBundleV1(policy)
 	if route != nil && searchRoute != nil {
 		return nil, ErrCanonical
 	}
@@ -164,7 +165,7 @@ func buildGenerationSource(profile domain.ConfiguredInferenceProfileV1, limits d
 		return nil, ErrCanonical
 	}
 	if profile.Validate() != nil || limits.Validate() != nil || policy.Validate() != nil || domain.ValidateSHA256Digest("compaction.source", sourceDigest) != nil ||
-		policy.InstructionVersion != InstructionVersionV1 || policy.CompactionPolicyDigest != CompactionPolicyDigestV1() ||
+		instructionErr != nil ||
 		policy.TenantID != profile.TenantID || policy.OwnerUserID != profile.OwnerUserID || policy.ModelVendorID != profile.ModelVendorID || policy.ModelID != profile.ModelID ||
 		limits.RequestBytes > profile.Limits.RequestBytes || limits.Tools > profile.Limits.Tools || len(operations) > 12 {
 		return nil, ErrCanonical
@@ -423,7 +424,7 @@ func buildGenerationSource(profile domain.ConfiguredInferenceProfileV1, limits d
 			}
 		}
 	}
-	compatibility := sourceKey("compatibility", pd, CompactionPolicyDigestV1())
+	compatibility := sourceKey("compatibility", pd, bundle)
 	var covered = make(map[string]bool)
 	generation := uint64(1)
 	var parentPlans []domain.DerivedContextPlanV1
@@ -741,11 +742,15 @@ func (p *GenerationV1) Rebuild(summary []byte) (*configuredinference.FrozenReque
 }
 
 func (p *GenerationV1) successorRequestV1(summary string) (*configuredinference.FrozenRequestV1, error) {
+	instructions, _, err := instructionBundleV1(p.policy)
+	if err != nil {
+		return nil, err
+	}
 	text, e := marshalHistoryV1("sessionless.history.v1", p.protected, p.suffix, summary, p.limits.RequestBytes)
 	if e != nil {
 		return nil, e
 	}
-	request := configuredinference.RequestV1{Messages: []configuredinference.MessageV1{{Role: configuredinference.RoleSystemV1, Text: ordinaryInstructionsV1}, {Role: configuredinference.RoleUserV1, Text: text}}, Tools: p.tools, MaxOutputTokens: p.SuccessorOutputReserve()}
+	request := configuredinference.RequestV1{Messages: []configuredinference.MessageV1{{Role: configuredinference.RoleSystemV1, Text: instructions}, {Role: configuredinference.RoleUserV1, Text: text}}, Tools: p.tools, MaxOutputTokens: p.SuccessorOutputReserve()}
 	return configuredinference.FreezeRequestV1(p.profile, p.limits, request)
 }
 

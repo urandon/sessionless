@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gitcode.com/urandon/sessionless/internal/compactioncontext"
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/localoperator"
 	"gitcode.com/urandon/sessionless/internal/operationbody"
@@ -33,7 +34,7 @@ type LocalSearchBFFSeed struct {
 
 func NewLocalSearchBFFSeed(t *testing.T, maxResults *uint8) *LocalSearchBFFSeed {
 	t.Helper()
-	f := NewLocalSearchSourceFixture(t, "http://127.0.0.1:11434/v1", time.Time{})
+	f := NewLocalSearchSourceFixture(t, "http://127.0.0.1:11434/v1", time.Time{}, compactioncontext.InstructionVersionV1)
 	scope := localSearchScope(f.Receipt.Profile, "private-bff")
 	pkg := f.PublishPackage(t, scope)
 	state := currentWorkerAuthorityFixture(t)

@@ -423,6 +423,31 @@ evidence. That replacement is not implemented: the active source inventory
 remains 101 tables, including `lease_heads`. Other Run/Attempt/history and
 owner/retention decisions stay open in #205.
 
+### Answer citation payloads
+
+The [citation contract](../design/owned-harness-citations.md) reuses the existing
+canonical assistant event and immutable payload object. Its explicit
+`sessionless.assistant-message.v2` payload contains one bounded ordered source
+manifest alongside the answer. This is acknowledged conversation content, not
+a separate entity, citation table, lookup index, downloadable artifact or TTL
+policy. It adds no migration or physical table to the registry.
+
+The original terminal owner resolves source references from its authenticated
+durable operation frontier; model text and a structurally valid manifest are
+not source authority. The canonical BlobRef/digest, prepared event and existing
+terminal seal bind the same bytes. Retained interpretation uses the original
+admitted instruction and existing text/MCP/SEARCH capsule and accounting arms,
+not today's configuration or a replacement capsule family. Raw queries,
+excerpts, credentials and private consent receipts are not manifest fields.
+
+Existing membership-authorized event reads, Session retention/deletion and
+output-custody rules continue to own these bytes. Compaction must preserve
+original source/tool lineage without granting a new Run permission to cite an
+old result as its own. These storage decisions do not assert that every writer,
+retained reader, compaction path or live profile is implemented or enabled;
+[#196](https://gitcode.com/urandon/sessionless/issues/196) and
+[#197](https://gitcode.com/urandon/sessionless/issues/197) own that proof.
+
 ## Attached output custody
 
 Inline V2 reuses `attached_worker_output_receipts` and its existing primary key.

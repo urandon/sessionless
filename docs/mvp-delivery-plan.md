@@ -99,23 +99,28 @@ to that endpoint is implied. Actual model calls wait for the owner's selected
 endpoint and a finite local-run manifest; task registration grants no live use.
 
 One pinned real model profile for each selected route is enough.
-[OpenCode Zen](https://opencode.ai/docs/zen/) Big Pickle remains only a candidate
-for a free synthetic/public **text** smoke, not the accepted managed agent or
-attached harness choice. Pin and
-verify current model, endpoint, authentication, availability and data terms
-before execution; documented availability is not an observed successful call.
-Free-model data terms can permit training, so private user files are not admitted
-merely because a URL works. API access is distinct from running the OpenCode CLI;
-do not extract bundled/shared credentials or pretend a Zen endpoint is an
-already attested OpenRouter tuple.
+Big Pickle is **not eligible for the direct managed API path**. The
+[OpenCode Console catalog](https://opencode.ai/docs/console/models/) still
+lists it as temporarily free, but the
+[inference API documentation](https://opencode.ai/docs/console/api/inference/#authentication)
+restricts free-tier chat models to the OpenCode client. The catalog also says
+Big Pickle data may be used for model improvement. This is a documented
+restriction, not an observed call. Do not retry via alternate client identity
+or use the OpenCode CLI as a substitute for this managed own-loop contract.
+Pin and verify another exact endpoint, authentication, terms, capability and
+cost tuple before execution. No fallback to a paid model or sharing a
+subscription is authorized.
 
 The promised text/file/image product flow remains required. #175 must pin an
 eligible profile and any bounded extraction/materialization policy for these
 inputs, prove useful outputs/artifacts, and deny unsupported modalities before
-provider effects. Big Pickle text proof alone is not file/image or full #35 proof.
+provider effects. A text smoke is not file/image or full #35 proof.
 The [managed media proposal](design/managed-harness-media.md) separates
 offline input custody, wire encoding and history composition from the live
 profile/browser qualification; it grants no activation authority.
+The [managed admission proposal](design/managed-execution-admission.md)
+describes the distinct no-user-host capacity and current-source join. It does
+not make the post-MVP general compute chooser a release gate.
 No arbitrary provider catalog, silent paid fallback or cloud-hosted consumer
 subscription credentials are required.
 

@@ -424,6 +424,11 @@ func terminalJSONMember(shape, key string) string {
 		case "version", "kind", "tenant_id", "owner_id", "resource_id":
 			return "required_scalar"
 		}
+	case "managed_capacity":
+		switch key {
+		case "version", "tenant_id", "owner_user_id", "resource_kind", "resource_id":
+			return "required_scalar"
+		}
 	case "custody":
 		switch key {
 		case "version":

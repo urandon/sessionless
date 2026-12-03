@@ -298,10 +298,13 @@ func ownedProfileBinding(scope AttemptExecutionSourceScopeV1, profile OwnedAgent
 		CapabilityEvidenceDigest: profile.CapabilityEvidenceDigest, PrivacyPolicyDigest: profile.PrivacyPolicyDigest,
 		EffectivePolicyDigest: profile.EffectivePolicyDigest, ExecutionPlacementDigest: string(ld),
 	}
-	if profile.Backend.BackendKind == HarnessBackendDirectOpenAICompatibleV1 && profile.Backend.ProviderContractKind == ProviderContractConfiguredEndpointV1 && profile.Resource.Kind == ProviderResourceLocalEndpointV1 && profile.Substrate.Kind == SubstrateLocalDevelopmentV1 {
+	local := profile.Backend.BackendKind == HarnessBackendDirectOpenAICompatibleV1 && profile.Backend.ProviderContractKind == ProviderContractConfiguredEndpointV1 &&
+		profile.Resource.Kind == ProviderResourceLocalEndpointV1 && profile.Substrate.Kind == SubstrateLocalDevelopmentV1
+	managed := isManagedCapacityBackendV1(profile.Backend) && isManagedCapacityResourceV1(profile.Resource.Kind) && isManagedCapacitySubstrateV1(profile.Substrate.Kind)
+	if local || managed {
 		// The installed profile's original window already intersects its source,
-		// price and substrate evidence. Preserve that bound; local no-auth does
-		// not inherit the fixture's special absence of provider evidence expiry.
+		// price and substrate evidence. Preserve that bound for non-fixture
+		// sources, including the credentialless configured-local endpoint.
 		expiry := profile.Window.ExpiresAt.UTC()
 		binding.EvidenceExpiresAt = &expiry
 	}

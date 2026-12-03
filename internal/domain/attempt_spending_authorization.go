@@ -18,6 +18,7 @@ const (
 	AttemptSpendingWebSearchV1        AttemptSpendingComponentKindV1 = "web_search"
 	AttemptSpendingFixtureSourceV1                                   = "fixture_installation"
 	AttemptSpendingOwnerLocalSourceV1                                = "owner_local_installation"
+	AttemptSpendingManagedSourceV1                                   = "managed_installation"
 )
 
 // This is an exact per-Attempt authorization locator, never an account balance
@@ -110,7 +111,7 @@ func (v AttemptSpendingAuthorizationCurrentV1) Validate() error {
 	if v.Version != OwnedAgentCurrentVersionV1 || v.RevocationGeneration == 0 || v.SourceInstallationRevision == 0 || v.ResourceRevision == 0 || v.ProfileRevision == 0 {
 		return ownedCurrentError("spending.identity", "requires version 1 and positive revisions/generation")
 	}
-	if (v.SourceKind != AttemptSpendingFixtureSourceV1 && v.SourceKind != AttemptSpendingOwnerLocalSourceV1) || (v.State != OwnedAgentCurrentActiveV1 && v.State != OwnedAgentCurrentRevokedV1) {
+	if v.State != OwnedAgentCurrentActiveV1 && v.State != OwnedAgentCurrentRevokedV1 {
 		return ownedCurrentError("spending.source_state", "requires an explicit supported installation source and active or revoked state")
 	}
 	for _, validate := range []func() error{v.Locator.Validate, v.RunID.Validate, v.SessionID.Validate, v.OwnerUserID.Validate, v.SourceProfile.Validate, v.SourceAuthorization.Validate, v.Window.Validate} {
@@ -118,14 +119,23 @@ func (v AttemptSpendingAuthorizationCurrentV1) Validate() error {
 			return err
 		}
 	}
-	expectedResourceKind := ProviderResourceCredentiallessFixtureV1
-	if v.SourceKind == AttemptSpendingOwnerLocalSourceV1 {
-		expectedResourceKind = ProviderResourceLocalEndpointV1
+	resourceKind := v.SourceProfile.Locator.ResourceKind
+	validResource := false
+	switch v.SourceKind {
+	case AttemptSpendingFixtureSourceV1:
+		validResource = resourceKind == ProviderResourceCredentiallessFixtureV1
+	case AttemptSpendingOwnerLocalSourceV1:
+		validResource = resourceKind == ProviderResourceLocalEndpointV1
 		if v.Locator.BillingOwnerUserID != v.OwnerUserID {
 			return ownedCurrentError("spending.payer", "owner-local installation cannot authorize a foreign payer")
 		}
+	case AttemptSpendingManagedSourceV1:
+		validResource = isManagedCapacityResourceV1(resourceKind) &&
+			v.SourceProfile.Locator.Profile == AgentLoopOwnedPublicV1 && v.ResourceGeneration > 0
+	default:
+		return ownedCurrentError("spending.source_state", "requires an explicit supported installation source")
 	}
-	if v.SourceProfile.Locator.TenantID != v.Locator.TenantID || v.SourceProfile.Locator.OwnerUserID != v.OwnerUserID || v.SourceProfile.Locator.ResourceKind != expectedResourceKind {
+	if !validResource || v.SourceProfile.Locator.TenantID != v.Locator.TenantID || v.SourceProfile.Locator.OwnerUserID != v.OwnerUserID {
 		return ownedCurrentError("spending.scope", "must exact-match original tenant/principal and source-specific resource kind")
 	}
 	for _, token := range []struct{ name, value string }{{"installation", v.SourceInstallationID}, {"resource_id", v.ResourceID}, {"profile_id", v.ProfileID}, {"price_revision", v.PriceRevision}, {"mutation_id", v.MutationID}} {
@@ -257,6 +267,13 @@ func (v AttemptSpendingAuthorizationCurrentV1) ValidateAgainstProfile(p OwnedAge
 			p.BillingOwnerUserID != p.Locator.OwnerUserID || p.Resource.OwnerUserID != p.BillingOwnerUserID || p.ProviderTermsDigest != p.SubstrateTermsDigest ||
 			c.ProviderPriceState != ProviderPriceKnownFreeV1 || c.SubstratePriceState != CostEvidenceKnownV1 || p.SubstratePriceState != ExternalServicePriceKnownFreeV1 || c.MaxProviderAmountMicrounits == nil || *c.MaxProviderAmountMicrounits != 0 || c.MaxSubstrateAmountMicrounits == nil || *c.MaxSubstrateAmountMicrounits != 0 {
 			return ownedCurrentError("spending.local_source", "requires the exact owner-local configured installation and separately explicit provider/substrate no-invoice terms")
+		}
+	case AttemptSpendingManagedSourceV1:
+		// The package still needs an authenticated installed-source verifier;
+		// a resource kind or matching digest does not authorize dispatch.
+		if p.Locator.Profile != AgentLoopOwnedPublicV1 || !isManagedCapacityResourceV1(p.Resource.Kind) || !isManagedCapacityBackendV1(p.Backend) ||
+			p.Resource.CredentialMode != ProviderCredentialInvocationV1 || !isManagedCapacitySubstrateV1(p.Substrate.Kind) {
+			return ownedCurrentError("spending.managed_source", "requires a public owned profile with invocation credentials and a non-local managed substrate")
 		}
 	default:
 		return ownedCurrentError("spending.source", "unsupported installation source")

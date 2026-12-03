@@ -518,8 +518,8 @@ func buildGenerationSource(profile domain.ConfiguredInferenceProfileV1, limits d
 		if i > 0 && r.Operation.ValidatePredecessor(operations[i-1].Reservation, operations[i-1].Observation) != nil {
 			return nil, ErrCanonical
 		}
-		requestHash, responseHash := sha256.Sum256(op.Request), sha256.Sum256(op.Response)
-		if hex.EncodeToString(requestHash[:]) != r.Operation.RequestDigest || hex.EncodeToString(responseHash[:]) != o.ResponseDigest {
+		if !exactCompletedBody(op.Request, r.Operation.RequestBytes, r.Operation.RequestDigest) ||
+			!exactCompletedBody(op.Response, o.ResponseBytes, o.ResponseDigest) {
 			return nil, ErrCanonical
 		}
 		if r.Operation.Kind == domain.AttemptOperationWebSearchV1 {

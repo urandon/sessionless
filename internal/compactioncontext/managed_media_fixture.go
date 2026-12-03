@@ -84,13 +84,14 @@ type ManagedMediaFixtureReceiptV1 struct {
 type FrozenManagedMediaFixtureV1 struct{ state *managedMediaFixtureState }
 
 type managedMediaFixtureState struct {
-	mu          sync.Mutex
-	original    *managedOriginalState
-	scope       domain.AttemptOperationScopeV1
-	sequence    uint64
-	predecessor domain.AttemptOperationObservationDigestV1
-	receipt     ManagedMediaFixtureReceiptV1
-	body        []byte
+	mu                   sync.Mutex
+	original             *managedOriginalState
+	scope                domain.AttemptOperationScopeV1
+	sequence             uint64
+	predecessor          domain.AttemptOperationObservationDigestV1
+	receipt              ManagedMediaFixtureReceiptV1
+	body                 []byte
+	historySummaryDigest string
 }
 
 func FreezeManagedMediaFixtureV1(originals *ManagedOriginalsV1, request ManagedMediaFixtureRequestV1) (*FrozenManagedMediaFixtureV1, error) {
@@ -180,10 +181,14 @@ func FreezeManagedMediaFixtureV1(originals *ManagedOriginalsV1, request ManagedM
 	bindingHash.Write(binding)
 	clear(binding)
 	receipt.BindingDigest = hex.EncodeToString(bindingHash.Sum(nil))
-	return &FrozenManagedMediaFixtureV1{state: &managedMediaFixtureState{
+	state := &managedMediaFixtureState{
 		original: s, scope: request.Scope, sequence: request.OperationSequence, predecessor: request.Predecessor,
 		receipt: receipt, body: body,
-	}}, nil
+	}
+	if request.history != nil {
+		state.historySummaryDigest = request.history.summaryDigest
+	}
+	return &FrozenManagedMediaFixtureV1{state: state}, nil
 }
 
 func (v managedOriginalIdentity) matches(scope domain.AttemptOperationScopeV1) bool {
@@ -402,6 +407,7 @@ func (v *FrozenManagedMediaFixtureV1) Release() {
 	s.body, s.original = nil, nil
 	s.scope, s.sequence, s.receipt = domain.AttemptOperationScopeV1{}, 0, ManagedMediaFixtureReceiptV1{}
 	s.predecessor = ""
+	s.historySummaryDigest = ""
 }
 
 func (FrozenManagedMediaFixtureV1) MarshalJSON() ([]byte, error) { return nil, ErrManagedMediaWire }

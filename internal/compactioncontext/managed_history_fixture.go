@@ -21,25 +21,30 @@ var ErrManagedMediaHistory = errors.New("managed media fixture history is unavai
 // authority, or restoration of a previous operation. Live history must use the
 // existing authenticated Run head, observation and object-custody protocol.
 type ManagedMediaHistoryFixtureV1 struct {
-	identity managedOriginalIdentity
-	prefix   string
-	count    int
-	cut      int
-	coverage []string
-	summary  []byte
+	identity          managedOriginalIdentity
+	prefix            string
+	count             int
+	cut               int
+	coverage          []string
+	summary           []byte
+	inputDigest       string
+	operationCoverage []configuredinference.CompactionReferenceV1
+	verification      *managedFixtureCompactionVerification
 }
 
 // ManagedMediaCompactionFixtureV1 has no serialization or publisher. It
 // separates actual eligible canonical units from protected originals before
 // any summary input is emitted.
 type ManagedMediaCompactionFixtureV1 struct {
-	identity   managedOriginalIdentity
-	prefix     string
-	count      int
-	cut        int
-	coverage   []string
-	references []configuredinference.CompactionReferenceV1
-	input      []byte
+	identity          managedOriginalIdentity
+	prefix            string
+	count             int
+	cut               int
+	coverage          []string
+	references        []configuredinference.CompactionReferenceV1
+	input             []byte
+	operationCoverage []configuredinference.CompactionReferenceV1
+	successor         *managedFixtureCompactionSuccessor
 }
 
 type managedMediaSummaryFrame struct {
@@ -154,14 +159,22 @@ func (v *ManagedMediaCompactionFixtureV1) Input() []byte {
 }
 
 func (v *ManagedMediaCompactionFixtureV1) Accept(summary []byte) (*ManagedMediaHistoryFixtureV1, error) {
-	if v == nil || len(v.input) == 0 {
+	if v == nil || v.successor != nil {
+		return nil, ErrManagedMediaHistory
+	}
+	return v.accept(summary)
+}
+
+func (v *ManagedMediaCompactionFixtureV1) accept(summary []byte) (*ManagedMediaHistoryFixtureV1, error) {
+	if len(v.input) == 0 {
 		return nil, ErrManagedMediaHistory
 	}
 	if _, err := configuredinference.DecodeCompactionSummaryV1(summary, v.references); err != nil {
 		return nil, ErrManagedMediaHistory
 	}
 	return &ManagedMediaHistoryFixtureV1{identity: v.identity, prefix: v.prefix, count: v.count,
-		cut: v.cut, coverage: append([]string(nil), v.coverage...), summary: bytes.Clone(summary),
+		cut: v.cut, coverage: append([]string(nil), v.coverage...), summary: bytes.Clone(summary), inputDigest: managedHistoryDigest(v.input),
+		operationCoverage: append([]configuredinference.CompactionReferenceV1(nil), v.operationCoverage...),
 	}, nil
 }
 
@@ -255,6 +268,14 @@ func BindManagedMediaHistoryFixtureV1(originals *ManagedOriginalsV1, history *Ma
 			return deny()
 		}
 	}
+	if history.verification != nil {
+		p := history.verification
+		if request.Scope.RunID == p.scope.RunID &&
+			(request.Scope != p.scope || request.OperationSequence != p.sequence+1 || request.Predecessor != p.observation) {
+			return deny()
+		}
+	}
+	coverage = append(coverage, history.operationCoverage...)
 	if _, err := configuredinference.DecodeCompactionSummaryV1(history.summary, coverage); err != nil || s.lifetime.Err() != nil {
 		return deny()
 	}
@@ -282,7 +303,7 @@ func BindManagedMediaHistoryFixtureV1(originals *ManagedOriginalsV1, history *Ma
 		}
 	}
 	request.Messages = nil
-	request.history = &boundManagedMediaFixtureHistory{view: v, scope: request.Scope, messages: messages}
+	request.history = &boundManagedMediaFixtureHistory{view: v, scope: request.Scope, messages: messages, summaryDigest: managedHistoryDigest(history.summary)}
 	return request, nil
 }
 
@@ -293,7 +314,8 @@ func managedUntrustedFixtureFrame(prefix string, body []byte) ManagedMediaMessag
 }
 
 type boundManagedMediaFixtureHistory struct {
-	view     *viewState
-	scope    domain.AttemptOperationScopeV1
-	messages []ManagedMediaMessageV1
+	view          *viewState
+	scope         domain.AttemptOperationScopeV1
+	messages      []ManagedMediaMessageV1
+	summaryDigest string
 }

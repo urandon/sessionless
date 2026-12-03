@@ -653,27 +653,13 @@ func (entry *LocalInvocationEntryV1) compactionProxyDigest(p *ownedProxySnapshot
 func (entry *LocalInvocationEntryV1) materializeCompactionCanonical(ctx context.Context, snapshot localCompactionSnapshot) (*compactioncontext.ViewV1, error) {
 	job := snapshot.Job.Job
 	limit := min(job.Limits.MaxContextBytes, entry.parent.Authority.HarnessBinding.AgentLoopPolicy.Limits.MaxContextViewBytes, 1<<20)
-	proof := &sessioncontext.CanonicalProof{Input: snapshot.Input}
-	defer proof.Clear()
-	var err error
-	if proof.Input.Snapshot != nil {
-		proof.SnapshotBytes, err = entry.readCompactionBlob(ctx, proof.Input.Snapshot.Payload, limit)
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, event := range proof.Input.Events {
-		body, e := entry.readCompactionBlob(ctx, event.Payload, limit)
-		if e != nil {
-			return nil, e
-		}
-		proof.EventBodies = append(proof.EventBodies, body)
-	}
-	history, refs, err := sessioncontext.ProjectCanonical(job, proof, limit)
+	history, refs, err := sessioncontext.LoadCanonicalV1(ctx, job, snapshot.Input, limit, entry.readCompactionBlob)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(history)
+	proof := &sessioncontext.CanonicalProof{}
+	defer proof.Clear()
 	for _, ref := range refs {
 		body, e := entry.readCompactionBlob(ctx, ref.Blob, limit)
 		if e != nil {

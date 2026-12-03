@@ -17,6 +17,9 @@ type Snapshot struct {
 	// original local source/principal/resource and four current funding heads.
 	// It is not a standalone permission or an entitlement/quota substitute.
 	LocalSourceReady bool
+	// Derived after the admission callback authenticated the exact managed
+	// source, principal, funding and current provider generation.
+	ManagedSourceReady bool
 }
 
 type Decision struct {
@@ -45,24 +48,30 @@ func Evaluate(
 		return Decision{}, err
 	}
 	local := snapshot.Slot.LocalCapacityAssociation != nil
-	if local {
+	managed := snapshot.Slot.ManagedCapacityAssociation != nil
+	if (snapshot.LocalSourceReady && !local) || (snapshot.ManagedSourceReady && !managed) {
+		return Decision{}, domain.ValidationError{Field: "scheduler.capacity_source", Reason: "readiness requires the exact capacity arm"}
+	}
+	if local || managed {
 		if snapshot.Entitlement != "" || snapshot.Quota != "" {
-			return Decision{}, domain.ValidationError{Field: "scheduler.local_source", Reason: "local capacity excludes subscription entitlement and quota observations"}
+			return Decision{}, domain.ValidationError{Field: "scheduler.capacity_source", Reason: "resource capacity excludes subscription entitlement and quota observations"}
 		}
 		// Pressure is a current capacity/workload observation, not a disabled
 		// resource. Reevaluate its limits below, without relaxing source,
 		// draining, reauthentication or provider-blocked state fences.
-		if !snapshot.LocalSourceReady || snapshot.Slot.State != domain.SchedulerReady && snapshot.Slot.State != domain.SchedulerPressured {
+		ready := snapshot.LocalSourceReady || snapshot.ManagedSourceReady
+		if !ready || snapshot.Slot.State != domain.SchedulerReady && snapshot.Slot.State != domain.SchedulerPressured {
 			state := snapshot.Slot.State
-			if !snapshot.LocalSourceReady && state != domain.SchedulerDraining {
+			if !ready && state != domain.SchedulerDraining {
 				state = domain.SchedulerReauthRequired
 			}
-			return Decision{State: state, Code: "local_source_unavailable"}, nil
+			code := "local_source_unavailable"
+			if managed {
+				code = "managed_source_unavailable"
+			}
+			return Decision{State: state, Code: code}, nil
 		}
 	} else {
-		if snapshot.LocalSourceReady {
-			return Decision{}, domain.ValidationError{Field: "scheduler.local_source", Reason: "local readiness requires the explicit local capacity arm"}
-		}
 		switch snapshot.Entitlement {
 		case domain.EntitlementDisconnected, domain.EntitlementUnknown,
 			domain.EntitlementInactive,
@@ -106,6 +115,9 @@ func Evaluate(
 	case snapshot.Slot.ActiveRunID != "":
 		if local {
 			return Decision{State: domain.SchedulerPressured, Code: "local_capacity_slot_busy"}, nil
+		}
+		if managed {
+			return Decision{State: domain.SchedulerPressured, Code: "managed_capacity_slot_busy"}, nil
 		}
 		return Decision{State: domain.SchedulerPressured, Code: "subscription_slot_busy"}, nil
 	case snapshot.QueueDepth >= limits.MaxTenantQueueDepth:

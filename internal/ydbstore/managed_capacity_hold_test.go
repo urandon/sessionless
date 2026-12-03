@@ -25,6 +25,7 @@ type managedHoldSQLFixture struct {
 	physicalKey       string
 	slot, pendingSlot []driver.Value
 	authorityReads    map[string]managedHoldAuthorityRead
+	dispatch          *managedDispatchFixtureGraph
 }
 
 type managedHoldAuthorityRead struct {
@@ -40,6 +41,9 @@ func (f *managedHoldSQLFixture) BeginTx(ctx context.Context, options driver.TxOp
 		return nil, err
 	}
 	f.pendingSlot = append([]driver.Value(nil), f.slot...)
+	if f.dispatch != nil {
+		f.dispatch.pending = cloneLocalInstallationRows(f.dispatch.rows)
+	}
 	return managedHoldSQLTx{Tx: tx, owner: f}, nil
 }
 
@@ -53,6 +57,9 @@ func (tx managedHoldSQLTx) Commit() error {
 		return err
 	}
 	tx.owner.slot = append([]driver.Value(nil), tx.owner.pendingSlot...)
+	if g := tx.owner.dispatch; g != nil {
+		g.rows = cloneLocalInstallationRows(g.pending)
+	}
 	return nil
 }
 
@@ -71,8 +78,19 @@ func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement stri
 			return nil, errManagedStorageFixture
 		}
 		row = f.pendingExpiry[quotaCapacityExpiryKey(args[0].Value, args[1].Value, args[2].Value, args[3].Value)]
+	case quotaReservationStorageSQLV1:
+		if f.dispatch == nil {
+			return f.quotaCapacitySQLFixture.QueryContext(ctx, statement, args)
+		}
+		if len(args) != 2 || args[0].Value != string(f.run.TenantID) || args[1].Value != "reservation" {
+			return nil, errManagedStorageFixture
+		}
+		row = f.pendingQuota
 	default:
 		extra, ok := f.authorityReads[statement]
+		if !ok && f.dispatch != nil {
+			extra, ok = f.dispatch.lookup(statement)
+		}
 		if !ok {
 			return f.quotaCapacitySQLFixture.QueryContext(ctx, statement, args)
 		}
@@ -129,6 +147,9 @@ func (f *managedHoldSQLFixture) ExecContext(ctx context.Context, statement strin
 		}
 		f.pendingSlot = values[2:]
 	default:
+		if f.dispatch != nil {
+			return f.dispatch.write(statement, values)
+		}
 		return nil, errManagedStorageFixture
 	}
 	return driver.RowsAffected(1), nil

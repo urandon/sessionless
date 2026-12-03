@@ -14,14 +14,24 @@ import (
 // admission entrypoint: the outer graph still owns the tenant counters,
 // canonical Run/job/final-admission writes and queue publication.
 func (store *Store) reserveManagedDispatchCapacityV2(ctx context.Context, tx *stateTx, run domain.Run, attempt domain.Attempt, outbox domain.DispatchOutbox, reservation domain.QuotaReservation) (bool, error) {
+	hold, _, err := store.checkManagedDispatchCapacityV2(ctx, tx, run, attempt, outbox, reservation)
+	if err != nil {
+		return false, err
+	}
+	return hold.reserve(ctx)
+}
+
+func (store *Store) checkManagedDispatchCapacityV2(ctx context.Context, tx *stateTx, run domain.Run, attempt domain.Attempt, outbox domain.DispatchOutbox, reservation domain.QuotaReservation) (managedCapacityHoldV2, domain.AttemptExecutionSourceV1, error) {
 	if store == nil || tx == nil || tx.store != store || ctx == nil || ctx.Err() != nil {
-		return false, domain.ErrMembershipDenied
+		return managedCapacityHoldV2{}, domain.AttemptExecutionSourceV1{}, domain.ErrMembershipDenied
 	}
 	q, bounded := tx.sqlTx.(*ownedAuthorityQuery)
 	if !bounded || q == nil || q.budget == nil {
-		return false, domain.ErrMembershipDenied
+		return managedCapacityHoldV2{}, domain.AttemptExecutionSourceV1{}, domain.ErrMembershipDenied
 	}
-	deny := func() (bool, error) { return false, q.budget.deny() }
+	deny := func() (managedCapacityHoldV2, domain.AttemptExecutionSourceV1, error) {
+		return managedCapacityHoldV2{}, domain.AttemptExecutionSourceV1{}, q.budget.deny()
+	}
 	verifier, ok := store.ownedAttemptEffectSourceVerifier.(*managedsource.VerifierV1)
 	if !ok || verifier == nil || q.budget.check() != nil || run.ManagedCapacityAssociation == nil ||
 		run.Status != domain.RunQueued || run.CancellationRequestedAt != nil ||
@@ -46,9 +56,5 @@ func (store *Store) reserveManagedDispatchCapacityV2(ctx context.Context, tx *st
 	if currentServerlessProviderResourceTx(ctx, q, outbox.HarnessBinding, &source.Profile, q.at) != nil || ctx.Err() != nil {
 		return deny()
 	}
-	replayed, err := hold.reserve(ctx)
-	if err != nil {
-		return false, err
-	}
-	return replayed, nil
+	return hold, source, nil
 }

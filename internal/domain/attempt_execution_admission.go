@@ -49,6 +49,7 @@ type AttemptExecutionSourceV1 struct {
 	MaxTotalAmountMicrounits   uint64                        `json:"max_total_amount_microunits"`
 	IssuedAt                   time.Time                     `json:"issued_at"`
 	ExpiresAt                  time.Time                     `json:"expires_at"`
+	ManagedFundingReceipt      string                        `json:"managed_funding_receipt,omitempty"`
 }
 
 func (v AttemptExecutionSourceV1) Clone() AttemptExecutionSourceV1 {
@@ -76,12 +77,20 @@ func (v AttemptExecutionSourceV1) Validate() error {
 		return admissionError("spending", "requires exactly the actual ordered allocations selected by the sealed profile")
 	}
 	var total uint64
+	if v.ManagedFundingReceipt != "" &&
+		(!isManagedCapacityResourceV1(v.Profile.Locator.ResourceKind) ||
+			ValidateOpaqueID("attempt_execution_source.managed_funding_receipt", v.ManagedFundingReceipt) != nil) {
+		return admissionError("managed_funding_receipt", "requires the managed API or router account arm")
+	}
 	for i, s := range v.Spending {
 		if s.ValidateAt(v.IssuedAt) != nil || s.Locator.ComponentKind != kinds[i] || s.Locator.TenantID != v.Scope.TenantID ||
 			s.Locator.AttemptID != v.Scope.AttemptID || s.RunID != v.Scope.RunID || s.SessionID != v.Scope.SessionID || s.OwnerUserID != v.Scope.OwnerUserID ||
 			s.SourceProfile != v.Profile || s.Locator.BillingOwnerUserID != v.Spending[0].Locator.BillingOwnerUserID || s.Currency != v.Currency ||
 			v.ExpiresAt.After(s.Window.ExpiresAt) || s.MaxAmountMicrounits == nil {
 			return admissionError("spending", "requires exactly four ordered original same-scope/profile/payer known allocations")
+		}
+		if v.ManagedFundingReceipt != "" && s.SourceKind != AttemptSpendingManagedSourceV1 {
+			return admissionError("managed_funding_receipt", "cannot authenticate local or fixture spending")
 		}
 		if *s.MaxAmountMicrounits > ^uint64(0)-total {
 			return admissionError("total", "component authorization sum must not overflow")

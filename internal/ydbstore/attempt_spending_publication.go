@@ -60,11 +60,7 @@ func (store *Store) PublishAttemptSpending(ctx context.Context, grant ports.Atte
 		if err != nil || (grant.ExpectedGeneration == 0 && exists) || (grant.ExpectedGeneration != 0 && !exists) {
 			return domain.ErrMembershipDenied
 		}
-		next := grant.Authorization.Clone()
-		next.UpdatedAt = q.at
-		if next.State == domain.OwnedAgentCurrentActiveV1 {
-			next.Window.PublishedAt = q.at
-		}
+		next := grant.Authorization.WithDBPublicationTime(q.at)
 		if !exists {
 			p, err := readOwnedProfileCurrent(ctx, q, next.SourceProfile)
 			if err != nil || next.ValidateInitial() != nil || next.ValidateAgainstProfile(p, q.at) != nil {

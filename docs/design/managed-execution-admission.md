@@ -84,6 +84,22 @@ grant in a retryable callback, perform I/O there, accept a caller's permission
 flag, or interpret digest equality as current authority. The installed local
 source is not a managed verifier.
 
+The managed verifier uses a trusted deployment realm and pinned independent
+review public key. An installation receipt signs the exact canonical profile
+and binds the distinct funding verification key for that profile's payer.
+Before publication the payer issuer signs each immutable funding declaration.
+Its signature occupies the existing managed source-reference field; its
+canonical digest and byte count still identify the declaration. Callback time
+may change between retries without invalidating it. Only after confirmed
+canonical read-back, the issuer signs one exact package with the committed
+snapshots, publication stamps, original issuance time and execution digests,
+outside SQL retries; an ambiguous write cannot supply that read-back. The
+receipt is part of the existing immutable original source record and never
+rewrites a published budget row. Historical verification checks both proof
+stages and rebuilds the exact canonical package without publishing or
+extending anything. This is separate from current Store authority. The
+verifier keeps no credentials or independent mutable provider/funding policy.
+
 Add a distinct `ManagedCapacityAssociationV1` to the existing closed capacity
 projection. It is mutually exclusive with subscription identity and
 `LocalCapacityAssociationV1`. Its closed JSON fields are `version: 1`,

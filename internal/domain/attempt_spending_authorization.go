@@ -107,6 +107,18 @@ func (v AttemptSpendingAuthorizationCurrentV1) Clone() AttemptSpendingAuthorizat
 	return v
 }
 
+// WithDBPublicationTime projects the authoritative time captured by the
+// publishing callback; it does not validate or publish a row. The original
+// declaration and its reference stay fixed across callback retries.
+func (v AttemptSpendingAuthorizationCurrentV1) WithDBPublicationTime(at time.Time) AttemptSpendingAuthorizationCurrentV1 {
+	v = v.Clone()
+	v.UpdatedAt = at
+	if v.State == OwnedAgentCurrentActiveV1 {
+		v.Window.PublishedAt = at
+	}
+	return v
+}
+
 func (v AttemptSpendingAuthorizationCurrentV1) Validate() error {
 	if v.Version != OwnedAgentCurrentVersionV1 || v.RevocationGeneration == 0 || v.SourceInstallationRevision == 0 || v.ResourceRevision == 0 || v.ProfileRevision == 0 {
 		return ownedCurrentError("spending.identity", "requires version 1 and positive revisions/generation")
@@ -271,9 +283,8 @@ func (v AttemptSpendingAuthorizationCurrentV1) ValidateAgainstProfile(p OwnedAge
 	case AttemptSpendingManagedSourceV1:
 		// The package still needs an authenticated installed-source verifier;
 		// a resource kind or matching digest does not authorize dispatch.
-		if p.Locator.Profile != AgentLoopOwnedPublicV1 || !isManagedCapacityResourceV1(p.Resource.Kind) || !isManagedCapacityBackendV1(p.Backend) ||
-			p.Resource.CredentialMode != ProviderCredentialInvocationV1 || !isManagedCapacitySubstrateV1(p.Substrate.Kind) {
-			return ownedCurrentError("spending.managed_source", "requires a public owned profile with invocation credentials and a non-local managed substrate")
+		if err := ValidateManagedCapacityProfileV1(p); err != nil {
+			return err
 		}
 	default:
 		return ownedCurrentError("spending.source", "unsupported installation source")

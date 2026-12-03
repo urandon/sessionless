@@ -36,6 +36,17 @@ func isManagedCapacityBackendV1(b HarnessBackendDescriptorV1) bool {
 		b.CredentialDeliveryKind == ProviderCredentialDeliveryDirectV1
 }
 
+// ValidateManagedCapacityProfileV1 checks structural eligibility only. It
+// neither verifies an installation's review nor checks current Store authority.
+func ValidateManagedCapacityProfileV1(p OwnedAgentProfileCurrentV1) error {
+	if p.Locator.Profile != AgentLoopOwnedPublicV1 || !isManagedCapacityResourceV1(p.Resource.Kind) ||
+		!isManagedCapacityBackendV1(p.Backend) || p.Resource.CredentialMode != ProviderCredentialInvocationV1 ||
+		!isManagedCapacitySubstrateV1(p.Substrate.Kind) {
+		return ValidationError{Field: "managed_capacity_association.profile", Reason: "requires a public owned profile with invocation credentials and a non-local managed substrate"}
+	}
+	return p.Validate()
+}
+
 func (a ManagedCapacityAssociationV1) Validate() error {
 	if a.Version != 1 || !isManagedCapacityResourceV1(a.ResourceKind) {
 		return ValidationError{Field: "managed_capacity_association", Reason: "requires version 1 and an API or router account"}

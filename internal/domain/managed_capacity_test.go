@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"gitcode.com/urandon/sessionless/internal/domain"
 )
@@ -67,7 +68,8 @@ func TestManagedCapacityCanonicalIdentity(t *testing.T) {
 	}
 }
 
-func TestManagedCapacityMatchesOriginalOwnedPackage(t *testing.T) {
+func managedCurrentProfileFixture(t testing.TB) (domain.OwnedAgentProfileCurrentV1, time.Time) {
+	t.Helper()
 	p, at := ownedCurrentProfileFixture(t)
 	p.Backend.BackendKind = domain.HarnessBackendDirectOpenRouterV1
 	p.Backend.ProviderContractKind = domain.ProviderContractInvocationV1
@@ -79,6 +81,11 @@ func TestManagedCapacityMatchesOriginalOwnedPackage(t *testing.T) {
 	if err := p.ValidateAt(at); err != nil {
 		t.Fatalf("synthetic managed profile: %v", err)
 	}
+	return p, at
+}
+
+func TestManagedCapacityMatchesOriginalOwnedPackage(t *testing.T) {
+	p, at := managedCurrentProfileFixture(t)
 	a := domain.ManagedCapacityAssociationV1{
 		Version: 1, TenantID: p.Locator.TenantID, OwnerUserID: p.Locator.OwnerUserID, ResourceKind: p.Resource.Kind, ResourceID: p.Resource.ResourceID,
 	}

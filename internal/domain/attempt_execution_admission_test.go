@@ -232,14 +232,16 @@ func TestOwnedAdmissionCodecAndIndependentDigestFraming(t *testing.T) {
 		t.Fatalf("canonical source V1 producer golden changed: bytes=%d digest=%s want8390/%s", len(raw), digest, golden)
 	}
 	for name, changed := range map[string][]byte{
-		"duplicate_version": bytes.Replace(raw, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1),
-		"unknown_field":     append([]byte(`{"unexpected":1,`), raw[1:]...),
-		"spaces":            append([]byte(" "), raw...),
-		"trailing":          append(append([]byte(nil), raw...), []byte("{}")...),
-		"fifth_component":   bytes.Replace(raw, []byte(`"spending":[`), []byte(`"spending":[{},`), 1),
-		"null_component":    bytes.Replace(raw, []byte(`"spending":[{`), []byte(`"spending":[null,{`), 1),
-		"missing_total":     bytes.Replace(raw, []byte(`"max_total_amount_microunits":70,`), nil, 1),
-		"oversized":         bytes.Repeat([]byte("x"), domain.OwnedAgentCurrentMaxRecordBytesV1+1),
+		"duplicate_version":     bytes.Replace(raw, []byte(`"version":1`), []byte(`"version":1,"version":1`), 1),
+		"unknown_field":         append([]byte(`{"unexpected":1,`), raw[1:]...),
+		"spaces":                append([]byte(" "), raw...),
+		"trailing":              append(append([]byte(nil), raw...), []byte("{}")...),
+		"fifth_component":       bytes.Replace(raw, []byte(`"spending":[`), []byte(`"spending":[{},`), 1),
+		"null_component":        bytes.Replace(raw, []byte(`"spending":[{`), []byte(`"spending":[null,{`), 1),
+		"missing_total":         bytes.Replace(raw, []byte(`"max_total_amount_microunits":70,`), nil, 1),
+		"managed_on_fixture":    append([]byte(`{"managed_funding_receipt":"not-for-fixture",`), raw[1:]...),
+		"empty_managed_receipt": append([]byte(`{"managed_funding_receipt":"",`), raw[1:]...),
+		"oversized":             bytes.Repeat([]byte("x"), domain.OwnedAgentCurrentMaxRecordBytesV1+1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			v, err := domain.DecodeAttemptExecutionSourceV1(changed)
@@ -248,13 +250,23 @@ func TestOwnedAdmissionCodecAndIndependentDigestFraming(t *testing.T) {
 			}
 		})
 	}
-	// All exported attachment fields participate in its canonical transcript.
+	// All fixture fields participate. The managed-only receipt must be absent
+	// to preserve the original fixture transcript and digest.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
 	value := reflect.ValueOf(a)
 	for i := 0; i < value.NumField(); i++ {
 		name := value.Type().Field(i).Tag.Get("json")
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &fields); err != nil || len(fields[name]) == 0 {
-			t.Fatalf("field %s missing from producer bytes: %v", name, err)
+		if name == "managed_funding_receipt,omitempty" {
+			if _, found := fields["managed_funding_receipt"]; found {
+				t.Fatal("fixture carries a managed funding receipt")
+			}
+			continue
+		}
+		if len(fields[name]) == 0 {
+			t.Fatalf("field %s missing from original fixture bytes", name)
 		}
 	}
 }

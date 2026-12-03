@@ -47,15 +47,15 @@ func (store *Store) claimPublishedManagedWorkerLeaseV2(ctx context.Context, enve
 	err := store.ownedAuthorityTx(ctx, func(ctx context.Context, q *ownedAuthorityQuery) error {
 		result, pending = domain.Lease{}, false
 		q.metadataCache = make(map[string]ownedMetadataCacheEntry)
-		job, source, published, err := store.checkManagedWorkerPublicationV2(ctx, q, verifier, envelope, claim)
+		checked, err := store.checkManagedWorkerPublicationV2(ctx, q, verifier, envelope, claim, false)
 		if err != nil {
 			return err
 		}
-		if !published {
+		if !checked.published {
 			pending = true
 			return nil
 		}
-		result, err = store.commitManagedFirstWorkerLeaseV2(ctx, q, job, source, claim)
+		result, err = store.commitManagedFirstWorkerLeaseV2(ctx, q, checked.job, checked.source, claim)
 		return err
 	})
 	if err != nil {
@@ -67,14 +67,24 @@ func (store *Store) claimPublishedManagedWorkerLeaseV2(ctx context.Context, enve
 	return result, nil
 }
 
+type checkedManagedWorkerV2 struct {
+	job           ports.WorkerJobState
+	source        domain.AttemptExecutionSourceV1
+	published     bool
+	queue, active uint32
+}
+
 func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *ownedAuthorityQuery, verifier *managedsource.VerifierV1,
-	envelope queuecontract.Envelope, claim LeaseClaim) (ports.WorkerJobState, domain.AttemptExecutionSourceV1, bool, error) {
-	deny := func() (ports.WorkerJobState, domain.AttemptExecutionSourceV1, bool, error) {
-		return ports.WorkerJobState{}, domain.AttemptExecutionSourceV1{}, false, q.budget.deny()
+	envelope queuecontract.Envelope, claim LeaseClaim, allowStartedReplay bool) (checkedManagedWorkerV2, error) {
+	deny := func() (checkedManagedWorkerV2, error) {
+		return checkedManagedWorkerV2{}, q.budget.deny()
 	}
 	loaded, err := loadOwnedWorkerJob(ctx, q, claim.TenantID, claim.RunID, claim.AttemptID)
-	if err != nil || loaded.Run.Status != domain.RunQueued || loaded.Run.CancellationRequestedAt != nil || loaded.Run.ManagedCapacityAssociation == nil ||
-		loaded.Attempt.Status != domain.AttemptCreated || loaded.Attempt.UpdatedAt.After(q.at) || loaded.Job.CreatedAt.After(q.at) ||
+	queued := loaded.Run.Status == domain.RunQueued && loaded.Run.StartedAt == nil && loaded.Attempt.Status == domain.AttemptCreated && loaded.Attempt.WorkerID == ""
+	started := allowStartedReplay && loaded.Run.Status == domain.RunRunning && loaded.Run.StartedAt != nil &&
+		loaded.Attempt.Status == domain.AttemptRunning && loaded.Attempt.WorkerID == claim.WorkerID
+	if err != nil || (!queued && !started) || loaded.Run.CancellationRequestedAt != nil || loaded.Run.ManagedCapacityAssociation == nil ||
+		loaded.Attempt.UpdatedAt.After(q.at) || loaded.Job.CreatedAt.After(q.at) ||
 		queuecontract.DispatchMessageID(loaded.Job.ManagedDispatchOutboxID) != envelope.MessageID {
 		return deny()
 	}
@@ -114,14 +124,15 @@ func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *owne
 	if found, err := hold.readExpiry(ctx); err != nil || !found {
 		return deny()
 	}
-	if queue, _, found, err := readManagedDispatchCountersV2(ctx, q, claim.TenantID); err != nil || !found || queue == 0 {
+	queue, active, found, err := readManagedDispatchCountersV2(ctx, q, claim.TenantID)
+	if err != nil || !found || (queued && queue == 0) || (started && active == 0) {
 		return deny()
 	}
 	_, ready, err := readManagedDispatchReadyV2(ctx, q, outbox)
 	if err != nil || ready != (outbox.Status == domain.DispatchPending) {
 		return deny()
 	}
-	return loaded, source, outbox.Status == domain.DispatchPublished, nil
+	return checkedManagedWorkerV2{job: loaded, source: source, published: outbox.Status == domain.DispatchPublished, queue: queue, active: active}, nil
 }
 
 func (store *Store) commitManagedFirstWorkerLeaseV2(ctx context.Context, q *ownedAuthorityQuery, loaded ports.WorkerJobState,
@@ -138,18 +149,7 @@ func (store *Store) commitManagedFirstWorkerLeaseV2(ctx context.Context, q *owne
 		if headID != string(claim.LeaseID) || fence != 1 {
 			return deny()
 		}
-		lease, err := readOwnedAttemptEffectLease(ctx, q, ports.ReserveAttemptEffectRequestV1{TenantID: claim.TenantID, RunID: claim.RunID,
-			AttemptID: claim.AttemptID, LeaseID: claim.LeaseID, FenceToken: fence})
-		if err != nil || lease.WorkerID != claim.WorkerID || lease.ValidateForAttempt(loaded.Run, loaded.Attempt) != nil || !lease.ExpiresAt.After(q.at) ||
-			lease.ExpiresAt.After(loaded.Reservation.ExpiresAt) || lease.ExpiresAt.After(source.ExpiresAt) {
-			return deny()
-		}
-		var expiryID string
-		var expiryFence uint64
-		if err := q.scanMetadata(ctx, managedWorkerLeaseExpirySQL, []any{bucket, lease.ExpiresAt, claim.TenantID, claim.RunID}, &expiryID, &expiryFence); err != nil || expiryID != headID || expiryFence != fence {
-			return deny()
-		}
-		return lease, nil // confirmed original; no refresh or new fence
+		return readManagedConfirmedWorkerLeaseV2(ctx, q, loaded, source, claim, bucket, fence)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return deny()
@@ -188,4 +188,24 @@ func (store *Store) commitManagedFirstWorkerLeaseV2(ctx context.Context, q *owne
 		return domain.Lease{}, err
 	}
 	return lease, nil
+}
+
+func readManagedConfirmedWorkerLeaseV2(ctx context.Context, q *ownedAuthorityQuery, loaded ports.WorkerJobState,
+	source domain.AttemptExecutionSourceV1, claim LeaseClaim, bucket uint32, fence uint64) (domain.Lease, error) {
+	deny := func() (domain.Lease, error) { return domain.Lease{}, q.budget.deny() }
+	if fence != 1 {
+		return deny()
+	}
+	lease, err := readOwnedAttemptEffectLease(ctx, q, ports.ReserveAttemptEffectRequestV1{TenantID: claim.TenantID, RunID: claim.RunID,
+		AttemptID: claim.AttemptID, LeaseID: claim.LeaseID, FenceToken: fence})
+	if err != nil || lease.WorkerID != claim.WorkerID || lease.ValidateForAttempt(loaded.Run, loaded.Attempt) != nil || !lease.ActiveAt(q.at) ||
+		lease.AcquiredAt.Before(loaded.Reservation.HeldAt) || lease.ExpiresAt.After(loaded.Reservation.ExpiresAt) || lease.ExpiresAt.After(source.ExpiresAt) {
+		return deny()
+	}
+	var expiryID string
+	var expiryFence uint64
+	if err := q.scanMetadata(ctx, managedWorkerLeaseExpirySQL, []any{bucket, lease.ExpiresAt, claim.TenantID, claim.RunID}, &expiryID, &expiryFence); err != nil || expiryID != string(lease.ID) || expiryFence != fence {
+		return deny()
+	}
+	return lease, nil // confirmed original; no refresh or new fence
 }

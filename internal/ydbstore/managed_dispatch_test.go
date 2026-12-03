@@ -54,6 +54,8 @@ func (g *managedDispatchFixtureGraph) lookup(statement string) (managedHoldAutho
 		return query("run", string(run.TenantID), string(run.ID))
 	case managedDispatchRunIndexSQL:
 		return query("run-index", string(run.TenantID), string(run.SessionID), run.CreatedAt, string(run.ID))
+	case managedWorkerStartAttemptProjectionSQL:
+		return query("attempt-index", string(run.TenantID), string(a.ID))
 	case managedDispatchFinalIndexSQL:
 		return query("final-index", string(run.TenantID), string(run.SessionID), string(a.ID))
 	case managedDispatchCountersSQL:
@@ -121,12 +123,12 @@ func (g *managedDispatchFixtureGraph) write(statement string, v []driver.Value) 
 		}
 		pending["job"] = []driver.Value{v[6]}
 	case managedDispatchRunUpdateSQL:
-		if len(v) != 5 || v[0] != string(domain.RunQueued) || v[3] != string(run.TenantID) || v[4] != string(run.ID) {
+		if len(v) != 5 || (v[0] != string(domain.RunQueued) && v[0] != string(domain.RunRunning)) || v[3] != string(run.TenantID) || v[4] != string(run.ID) {
 			return nil, errManagedStorageFixture
 		}
 		pending["run"] = []driver.Value{v[2]}
 	case managedDispatchRunBySessionUpdateSQL:
-		if len(v) != 5 || v[0] != string(domain.RunQueued) || v[1] != string(run.TenantID) || v[2] != string(run.SessionID) || v[3] != run.CreatedAt || v[4] != string(run.ID) {
+		if len(v) != 5 || (v[0] != string(domain.RunQueued) && v[0] != string(domain.RunRunning)) || v[1] != string(run.TenantID) || v[2] != string(run.SessionID) || v[3] != run.CreatedAt || v[4] != string(run.ID) {
 			return nil, errManagedStorageFixture
 		}
 		pending["run-index"] = []driver.Value{string(run.TriggerEventID), v[0]}
@@ -141,6 +143,19 @@ func (g *managedDispatchFixtureGraph) write(statement string, v []driver.Value) 
 		}
 		old := pending["counters"]
 		pending["counters"] = []driver.Value{old[0].(int64) + 1, old[1], v[1]}
+	case managedWorkerStartAttemptUpdateSQL:
+		if len(v) != 6 || v[0] != string(domain.AttemptRunning) || g.leaseClaim == nil || v[1] != g.leaseClaim.WorkerID ||
+			v[4] != string(run.TenantID) || v[5] != string(attempt.ID) || pending["attempt-index"] == nil {
+			return nil, errManagedStorageFixture
+		}
+		pending["attempt"] = []driver.Value{v[3]}
+		pending["attempt-index"] = []driver.Value{string(run.ID), v[0], v[1], v[2]}
+	case managedWorkerStartCountersSQL:
+		old := pending["counters"]
+		if len(v) != 4 || len(old) != 3 || v[0] != old[0].(int64)-1 || v[1] != old[1].(int64)+1 || v[3] != string(run.TenantID) {
+			return nil, errManagedStorageFixture
+		}
+		pending["counters"] = append([]driver.Value(nil), v[:3]...)
 	default:
 		switch {
 		case strings.HasPrefix(statement, "UPSERT INTO run_explanation_heads_v1") && len(v) == 4 && v[0] == string(run.TenantID) && v[1] == string(run.ID):
@@ -161,11 +176,12 @@ func newManagedDispatchFixture(t *testing.T) (*managedHoldSQLFixture, *Store, po
 	manifest := domain.ArtifactManifest{ID: outbox.InputManifestID, TenantID: f.run.TenantID, RunID: f.run.ID,
 		Artifacts: []domain.Artifact{}, CreatedAt: f.at}
 	f.dispatch = &managedDispatchFixtureGraph{run: f.run.Clone(), attempt: attempt, outbox: outbox.Clone(), reservationID: hold.ID, rows: map[string][]driver.Value{
-		"run":       {managedAdmissionTestJSON(t, f.run)},
-		"run-index": {string(f.run.TriggerEventID), string(f.run.Status)},
-		"attempt":   {managedAdmissionTestJSON(t, attempt)},
-		"outbox":    {managedAdmissionTestJSON(t, outbox)},
-		"manifest":  {managedAdmissionTestJSON(t, manifest)},
+		"run":           {managedAdmissionTestJSON(t, f.run)},
+		"run-index":     {string(f.run.TriggerEventID), string(f.run.Status)},
+		"attempt":       {managedAdmissionTestJSON(t, attempt)},
+		"attempt-index": {string(f.run.ID), string(attempt.Status), attempt.WorkerID, attempt.UpdatedAt},
+		"outbox":        {managedAdmissionTestJSON(t, outbox)},
+		"manifest":      {managedAdmissionTestJSON(t, manifest)},
 	}}
 	return f, store, ports.DispatchAdmissionRequest{
 		TenantID: f.run.TenantID, OutboxID: outbox.ID, RunID: f.run.ID, AttemptID: attempt.ID, ReservationID: hold.ID, Now: f.at, HoldUntil: hold.ExpiresAt,

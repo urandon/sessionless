@@ -2,6 +2,7 @@ package ydbstore
 
 import (
 	"database/sql/driver"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/outboxwake"
+	"gitcode.com/urandon/sessionless/internal/ports"
 	"gitcode.com/urandon/sessionless/internal/queuecontract"
 	"gitcode.com/urandon/sessionless/internal/scheduler"
 	"gitcode.com/urandon/sessionless/internal/testkit"
@@ -189,5 +191,92 @@ func TestManagedWorkerLeaseWaitsForCanonicalPublicationAfterAckFailure(t *testin
 				t.Fatalf("invalid transport/fence was accepted or repaired: %v", err)
 			}
 		})
+	}
+	g.rows = cloneLocalInstallationRows(before)
+	assertManagedWorkerStartsOnce(t, f, store, req, message.Envelope, claim, lease)
+}
+
+func assertManagedWorkerStartsOnce(t *testing.T, f *managedHoldSQLFixture, store *Store, req ports.DispatchAdmissionRequest,
+	envelope queuecontract.Envelope, claim LeaseClaim, lease domain.Lease) {
+	t.Helper()
+	ctx := t.Context()
+	g := f.dispatch
+	before := cloneLocalInstallationRows(g.rows)
+	writes := f.writes
+	for _, fault := range []string{"expired_lease", "foreign_fence", "changed_lease", "active_limit", "wrong_attempt_projection", "stale_publication", "revoked_current"} {
+		t.Run(fault, func(t *testing.T) {
+			g.rows = cloneLocalInstallationRows(before)
+			at := f.at
+			t.Cleanup(func() { f.at = at })
+			expected := lease
+			switch fault {
+			case "expired_lease":
+				f.at = lease.ExpiresAt
+			case "foreign_fence":
+				expected.FenceToken++
+			case "changed_lease":
+				expected.ExpiresAt = expected.ExpiresAt.Add(time.Second)
+			case "active_limit":
+				g.rows["counters"][1] = int64(req.Limits.MaxActiveRuns)
+			case "wrong_attempt_projection":
+				g.rows["attempt-index"][2] = "unknown-worker"
+			case "stale_publication":
+				g.rows["dispatch-ready"] = []driver.Value{string(req.RunID), string(req.AttemptID)}
+			case "revoked_current":
+				read := f.authorityReads[ownedAdmissionPrincipalSQL]
+				missing := read
+				missing.row = nil
+				f.authorityReads[ownedAdmissionPrincipalSQL] = missing
+				t.Cleanup(func() { f.authorityReads[ownedAdmissionPrincipalSQL] = read })
+			}
+			state := cloneLocalInstallationRows(g.rows)
+			if err := store.startPublishedManagedWorkerJobV2(t.Context(), envelope, expected); !errors.Is(err, domain.ErrMembershipDenied) ||
+				f.writes != writes || !reflect.DeepEqual(state, g.rows) {
+				t.Fatalf("unconfirmed start changed durable graph: err=%v writes=%d", err, f.writes-writes)
+			}
+		})
+	}
+	g.rows = cloneLocalInstallationRows(before)
+	f.at = f.at.Add(time.Second)
+	rollbacks, commits := f.rollbacks, f.commits
+	f.failWrite = writes + 4 // fail after both Run rows and Attempt were staged
+	if err := store.startPublishedManagedWorkerJobV2(ctx, envelope, lease); !errors.Is(err, domain.ErrMembershipDenied) ||
+		f.writes != writes+4 || !reflect.DeepEqual(before, g.rows) || f.rollbacks != rollbacks+1 || f.commits != commits {
+		t.Fatalf("late start failure was not atomic: err=%v writes=%d rollbacks=%d", err, f.writes-writes, f.rollbacks)
+	}
+	writes = f.writes
+	startedAt := f.at
+	ackRan := false
+	g.firstCommitACK = func() error {
+		ackRan = true
+		return errors.New("synthetic unconfirmed running commit")
+	}
+	if err := store.startPublishedManagedWorkerJobV2(ctx, envelope, lease); !errors.Is(err, domain.ErrMembershipDenied) || !ackRan || f.writes != writes+4 {
+		t.Fatalf("ambiguous start was improperly returned as success: err=%v lost=%t writes=%d", err, ackRan, f.writes-writes)
+	}
+	var run domain.Run
+	var attempt domain.Attempt
+	if json.Unmarshal([]byte(g.rows["run"][0].(string)), &run) != nil || json.Unmarshal([]byte(g.rows["attempt"][0].(string)), &attempt) != nil ||
+		run.Status != domain.RunRunning || run.StartedAt == nil || !run.StartedAt.Equal(startedAt) || g.rows["run-index"][1] != string(run.Status) ||
+		attempt.Status != domain.AttemptRunning || attempt.WorkerID != claim.WorkerID || !attempt.UpdatedAt.Equal(startedAt) ||
+		g.rows["attempt-index"][1] != string(attempt.Status) || g.rows["counters"][0] != int64(0) || g.rows["counters"][1] != int64(1) {
+		t.Fatal("start commit did not move the original Run, Attempt and one counter unit together")
+	}
+	for key, value := range before {
+		switch key {
+		case "run", "run-index", "attempt", "attempt-index", "counters":
+		default:
+			if !reflect.DeepEqual(value, g.rows[key]) {
+				t.Fatalf("start changed immutable/non-start row %s", key)
+			}
+		}
+	}
+	state, writes := cloneLocalInstallationRows(g.rows), f.writes
+	f.at = f.at.Add(time.Second)
+	if err := store.startPublishedManagedWorkerJobV2(ctx, envelope, lease); err != nil || f.writes != writes || !reflect.DeepEqual(state, g.rows) {
+		t.Fatalf("confirmed start replay refreshed or charged the first start: err=%v", err)
+	}
+	if got, err := store.claimPublishedManagedWorkerLeaseV2(ctx, envelope, claim); !errors.Is(err, domain.ErrMembershipDenied) || got != (domain.Lease{}) || f.writes != writes {
+		t.Fatalf("running redelivery re-entered first claim: err=%v", err)
 	}
 }

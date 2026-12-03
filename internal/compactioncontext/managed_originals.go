@@ -64,6 +64,10 @@ type managedOriginalState struct {
 	released bool
 }
 
+// ManagedOriginalOpenerV1 is the scoped BlobStore.Open shape. Open must honor
+// the lifetime; a returned object's Close must be safe concurrently with Read
+// and promptly interrupt a blocked Read. Do not pass an arbitrary stream that
+// cannot be closed on cancellation.
 type ManagedOriginalOpenerV1 func(context.Context, domain.TenantID, domain.BlobRef) (io.ReadCloser, error)
 
 // CaptureManagedOriginalsV1 requires the original worker's admitted job,
@@ -148,8 +152,9 @@ func (view *ViewV1) selectManagedOriginals(ctx context.Context, job domain.Worke
 	state.mu.RLock()
 	defer state.mu.RUnlock()
 	n := len(state.records)
+	viewLimit := min(job.Limits.MaxContextBytes, policy.Limits.MaxContextViewBytes)
 	if !state.live || n == 0 || uint64(n) != job.ContextWindow.ThroughSequence ||
-		uint64(n) > job.Limits.EffectiveMaxContextEvents() || state.bytes > job.Limits.MaxContextBytes {
+		uint64(n) > job.Limits.EffectiveMaxContextEvents() || state.bytes > viewLimit {
 		return nil, ErrManagedOriginals
 	}
 	last := state.records[n-1].Event
@@ -158,7 +163,7 @@ func (view *ViewV1) selectManagedOriginals(ctx context.Context, job domain.Worke
 		last.AuthorUserID == nil || *last.AuthorUserID != job.CredentialOwnerUserID {
 		return nil, ErrManagedOriginals
 	}
-	remaining := min(limits.TotalBytes, job.Limits.MaxContextBytes-state.bytes)
+	remaining := min(limits.TotalBytes, viewLimit-state.bytes)
 	var textFiles, images uint32
 	var result []managedOriginalBody
 	for _, record := range state.records {
@@ -217,6 +222,14 @@ func readManagedOriginal(ctx context.Context, tenant domain.TenantID, ref domain
 		}
 		return nil, ErrManagedOriginals
 	}
+	// Either the cancellation callback or this goroutine owns Close, never
+	// both. Join a running callback before publishing or clearing material.
+	closed := make(chan struct{})
+	var closeErr error
+	stopClose := context.AfterFunc(ctx, func() {
+		closeErr = r.Close()
+		close(closed)
+	})
 	// The descriptor and size have already passed bounded preflight. The one
 	// extra byte proves EOF without allocating from the untrusted reader.
 	buf := make([]byte, int(ref.Size)+1)
@@ -242,7 +255,11 @@ func readManagedOriginal(ctx context.Context, tenant domain.TenantID, ref domain
 			break
 		}
 	}
-	closeErr := r.Close()
+	if stopClose() {
+		closeErr = r.Close()
+	} else {
+		<-closed
+	}
 	if !eof || offset != int(ref.Size) || closeErr != nil || ctx.Err() != nil {
 		return nil, ErrManagedOriginals
 	}

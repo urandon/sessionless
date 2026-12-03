@@ -14,7 +14,10 @@ import (
 	"io"
 	"reflect"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gitcode.com/urandon/sessionless/internal/compactioncontext"
@@ -68,6 +71,7 @@ func managedMediaFixture(t *testing.T, media ...[]mediaFixtureFile) (*compaction
 		Profile: domain.AgentLoopOwnedPublicV1, TenantID: trigger.TenantID, OwnerUserID: *trigger.AuthorUserID,
 		RunID: *trigger.RunID, AttemptID: "attempt", InputDataClass: domain.ProviderDataPublicV1,
 		InputModalities: []domain.AgentInputModalityV1{domain.AgentInputFileV1, domain.AgentInputImageV1, domain.AgentInputTextV1},
+		Limits:          domain.AgentLoopLimitsV1{MaxContextViewBytes: compactioncontext.MaxBytesV1},
 	}
 	job := domain.WorkerJob{
 		TenantID: trigger.TenantID, SessionID: trigger.SessionID, RunID: *trigger.RunID, AttemptID: policy.AttemptID,
@@ -188,6 +192,9 @@ func TestManagedOriginalsDenyBeforeOpeningAnyObject(t *testing.T) {
 		}, second: text},
 		{name: "view count", mutate: func(_ *domain.WorkerJob, l *compactioncontext.ManagedMediaLimitsV1) { l.TextFiles = 1 }, second: text},
 		{name: "aggregate", mutate: func(_ *domain.WorkerJob, l *compactioncontext.ManagedMediaLimitsV1) { l.TotalBytes = 9 }, second: text},
+		{name: "sealed view cap", mutate: func(j *domain.WorkerJob, _ *compactioncontext.ManagedMediaLimitsV1) {
+			j.HarnessBinding.AgentLoopPolicy.Limits.MaxContextViewBytes = 1
+		}, second: text},
 		{name: "unsupported second source", second: mediaFixtureFile{"application/pdf", []byte("synthetic")}},
 		{name: "oversized second source", second: mediaFixtureFile{"text/plain", bytes.Repeat([]byte{'a'}, (16<<10)+1)}},
 	}
@@ -293,4 +300,66 @@ func TestManagedOriginalsPublishedCopiesRespectOriginalLifetime(t *testing.T) {
 	if _, body, err := got.CopyAt(0); body != nil || !errors.Is(err, compactioncontext.ErrManagedOriginals) {
 		t.Fatalf("canceled original returned bytes or wrong error: body_len=%d err=%v", len(body), err)
 	}
+}
+
+type blockedManagedRead struct {
+	started, unblocked chan struct{}
+	unblockOnce        sync.Once
+	closes             atomic.Int32
+}
+
+func (r *blockedManagedRead) Read([]byte) (int, error) {
+	close(r.started)
+	<-r.unblocked
+	return 0, io.ErrClosedPipe
+}
+
+func (r *blockedManagedRead) unblock() {
+	r.unblockOnce.Do(func() { close(r.unblocked) })
+}
+
+func (r *blockedManagedRead) Close() error {
+	r.closes.Add(1)
+	r.unblock()
+	return nil
+}
+
+func TestManagedOriginalsCancelUnblocksReadAndClosesExactlyOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		view, job, _ := managedMediaFixture(t, []mediaFixtureFile{{"text/plain", []byte("original")}})
+		ctx, cancel := managedMediaContext(t)
+		reader := &blockedManagedRead{started: make(chan struct{}), unblocked: make(chan struct{})}
+		type outcome struct {
+			originals *compactioncontext.ManagedOriginalsV1
+			err       error
+		}
+		result := make(chan outcome, 1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			got, err := view.CaptureManagedOriginalsV1(ctx, job, managedMediaBudget(), func(context.Context, domain.TenantID, domain.BlobRef) (io.ReadCloser, error) {
+				return reader, nil
+			})
+			result <- outcome{got, err}
+		}()
+		t.Cleanup(func() {
+			cancel()
+			reader.unblock() // Also release the deliberate block on a regression.
+			<-done
+		})
+		select {
+		case <-reader.started:
+		case got := <-result:
+			t.Fatalf("capture did not reach blocked Read: %v", got.err)
+		}
+		cancel()
+		select {
+		case got := <-result:
+			if got.originals != nil || !errors.Is(got.err, compactioncontext.ErrManagedOriginals) || reader.closes.Load() != 1 {
+				t.Fatalf("originals=%v err=%v closes=%d; want canceled with exactly one close", got.originals, got.err, reader.closes.Load())
+			}
+		case <-time.After(time.Second):
+			t.Fatal("cancellation did not interrupt the blocked object read")
+		}
+	})
 }

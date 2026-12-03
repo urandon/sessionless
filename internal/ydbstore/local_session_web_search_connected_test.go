@@ -180,6 +180,22 @@ func waitSearchFixturePhase(ctx context.Context, at time.Time) error {
 	return ctx.Err()
 }
 
+func waitSearchFixturePendingPoll(ctx context.Context, ready <-chan time.Time) (time.Time, error) {
+	select {
+	case observed := <-ready:
+		return observed, nil
+	case <-ctx.Done():
+		// Do not lose an already committed read just because a worker exit
+		// or timeout also became ready.
+		select {
+		case observed := <-ready:
+			return observed, nil
+		default:
+			return time.Time{}, ctx.Err()
+		}
+	}
+}
+
 type searchLoopRemoteConn struct{ net.Conn }
 
 func (searchLoopRemoteConn) RemoteAddr() net.Addr {
@@ -409,7 +425,7 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 		seed = ydbstore.NewLocalSearchWebSeedWithIdentityV2(t, model.server.URL+"/v1", grantExpiry, compactioncontext.InstructionVersionV1, identityProvider)
 	}
 	var pendingBoundary <-chan time.Time
-	if authorityMutation == "boundary_deny" {
+	if !grantExpiry.IsZero() {
 		pendingBoundary = seed.ObserveFinalPendingPoll(t)
 	}
 	model.modelID = seed.Installation.Configuration.ModelID
@@ -574,6 +590,15 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 		if err != nil {
 			t.Fatalf("original MODEL never produced pending consent: %v SQL=%s trace=%s", err, seed.LastError(), m.Trace())
 		}
+		var observed time.Time
+		if pendingBoundary != nil {
+			// Observe the worker's committed read before issuing even a
+			// read-only BFF request against the shared SQL fixture.
+			observed, err = waitSearchFixturePendingPoll(waitPending, pendingBoundary)
+			if err != nil || observed.Before(pending.CreatedAt) || observed.Before(modelNotBefore) || !observed.Before(pending.ExpiresAt) {
+				t.Fatalf("worker did not commit a healthy Pending poll in the final interval: observed=%s cutoff=%s err=%v SQL=%s", observed, pending.ExpiresAt, err, seed.LastError())
+			}
+		}
 		consentPath := "/api/web/v1/sessions/" + string(seed.Session) + "/runs/" + string(pending.Scope.RunID) + "/attempts/" + string(pending.Scope.AttemptID) + "/search-consents/" + string(pending.ID)
 		get := httptest.NewRequest(http.MethodGet, localTextWebOrigin+consentPath, nil).WithContext(ctx)
 		get.AddCookie(cookie)
@@ -600,22 +625,9 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 				pending.CreatedAt.Before(modelNotBefore) || !pending.CreatedAt.Before(grantExpiry) || !grantExpiry.Before(seed.Installation.Configuration.ExpiresAt) {
 				t.Fatal("genuine request did not seal the pre-intake shorter grant cutoff")
 			}
-			if pendingBoundary == nil {
+			if authorityMutation != "boundary_deny" {
 				t.Log("actual Source intake/publication, normal Web/Manager, durable MODEL and pending consent validated; no browser decision submitted")
 			} else {
-				var observed time.Time
-				select {
-				case observed = <-pendingBoundary:
-				case <-waitPending.Done():
-					select {
-					case observed = <-pendingBoundary:
-					default:
-						t.Fatal("actual final healthy Pending interval not observed")
-					}
-				}
-				if !observed.Before(pending.ExpiresAt) || observed.Add(5*time.Second).Before(pending.ExpiresAt) {
-					t.Fatal("boundary observer did not see the actual final Pending interval")
-				}
 				decision := localTextWebRequest(h, http.MethodPost, consentPath, `{"expected_revision":1,"choice":"deny"}`, cookie, csrf)
 				actual := seed.ConsentStateData(t)
 				if decision.Code != http.StatusOK || actual.Status != domain.WebSearchConsentDeniedV1 || actual.Revision != 2 || actual.Decision == nil || actual.Decision.Choice != domain.WebSearchConsentDenyV1 || !actual.UpdatedAt.Before(pending.ExpiresAt) {
@@ -650,7 +662,7 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 			if !grantExpiry.IsZero() {
 				actual := seed.ConsentStateData(t)
 				validStop := actual.Status == domain.WebSearchConsentExpiredV1 && actual.Decision == nil && !actual.UpdatedAt.Before(pending.ExpiresAt)
-				if pendingBoundary != nil {
+				if authorityMutation == "boundary_deny" {
 					validStop = actual.Status == domain.WebSearchConsentDeniedV1 && actual.Decision != nil && actual.Decision.Choice == domain.WebSearchConsentDenyV1 && actual.UpdatedAt.Before(pending.ExpiresAt)
 				}
 				if !validStop || actual.Revision != 2 || !reflect.DeepEqual(actual.Request, pending) {

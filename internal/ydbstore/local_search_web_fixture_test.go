@@ -106,7 +106,9 @@ func (tx *localSearchWebTx) Commit() error {
 	}
 	var boundary chan time.Time
 	observed := tx.f.pendingBoundaryCandidate
-	if err == nil && !observed.IsZero() {
+	if err == nil && !observed.IsZero() && tx.f.consentRecord == tx.consentRecord && tx.f.consentDigest == tx.consentDigest {
+		// The initial write also reads Pending back in its own callback.
+		// Only a subsequent committed read can witness a healthy poll.
 		boundary, tx.f.pendingBoundary = tx.f.pendingBoundary, nil
 	}
 	tx.f.pendingBoundaryCandidate = time.Time{}

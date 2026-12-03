@@ -12,15 +12,17 @@ import (
 
 	"gitcode.com/urandon/sessionless/internal/domain"
 	"gitcode.com/urandon/sessionless/internal/ports"
+	"github.com/ydb-platform/ydb-go-sdk/v3/retry"
 )
 
 type managedDispatchFixtureGraph struct {
-	run           domain.Run
-	attempt       domain.Attempt
-	outbox        domain.DispatchOutbox
-	rows, pending map[string][]driver.Value
-	snapshots     [][]driver.Value
-	snapshotReads int
+	run            domain.Run
+	attempt        domain.Attempt
+	outbox         domain.DispatchOutbox
+	rows, pending  map[string][]driver.Value
+	snapshots      [][]driver.Value
+	snapshotReads  int
+	firstCommitACK func() error // first commit persists every row before returning this ACK
 }
 
 type managedDispatchSnapshotRows struct {
@@ -226,6 +228,79 @@ func TestManagedResourceDispatchDeniesPressureOrPartialOriginalWithoutWrites(t *
 			}
 			if result.Admitted || f.writes != 0 || !reflect.DeepEqual(g.rows, before) || len(f.quota) != 0 || len(f.slot) != 0 || len(f.expiry) != 0 {
 				t.Fatalf("denied admission changed state: result=%+v writes=%d", result, f.writes)
+			}
+		})
+	}
+}
+
+func TestManagedResourceDispatchRecoversOnlyConfirmedOriginalAfterLostCommitACK(t *testing.T) {
+	for _, mode := range []string{"sdk_retry", "membership_revoked", "unresolved_then_replay"} {
+		t.Run(mode, func(t *testing.T) {
+			f, store, request := newManagedDispatchFixture(t)
+			g := f.dispatch
+			originalTime := f.at
+			var original, expiry map[string][]driver.Value
+			var slot, reservation []driver.Value
+			ackCalls, initialStatements := 0, 0
+			g.firstCommitACK = func() error {
+				ackCalls++
+				initialStatements = f.queries + f.writes
+				original, expiry = cloneLocalInstallationRows(g.rows), cloneLocalInstallationRows(f.expiry)
+				slot, reservation = append([]driver.Value(nil), f.slot...), append([]driver.Value(nil), f.quota...)
+				f.at = f.at.Add(time.Second) // new callback sees a different database clock
+				if mode == "membership_revoked" {
+					read := f.authorityReads[ownedAdmissionPrincipalSQL]
+					var member domain.TenantMembership
+					if err := json.Unmarshal([]byte(read.row[5].(string)), &member); err != nil {
+						t.Fatal(err)
+					}
+					member.Status, member.SecurityVersion, member.UpdatedAt = domain.TenantMembershipRevoked, member.SecurityVersion+1, f.at
+					read.row[5], read.row[7], read.row[8] = managedAdmissionTestJSON(t, member), string(member.Status), int64(member.SecurityVersion)
+					f.authorityReads[ownedAdmissionPrincipalSQL] = read
+				}
+				lost := errors.New("synthetic missing commit acknowledgement")
+				if mode == "unresolved_then_replay" {
+					return lost
+				}
+				return retry.RetryableError(lost, retry.WithBackoff(retry.TypeNoBackoff))
+			}
+			ctx, cancel := ownedAuthorityCallContext(t.Context())
+			defer cancel()
+			budget := ctx.Value(ownedAuthorityCallContextKey{}).(*ownedAuthorityBudget)
+			got, err := store.admitManagedResourceDispatchV2(ctx, request)
+			bare := ports.DispatchAdmissionResult{RunID: request.RunID, AttemptID: request.AttemptID}
+			if mode == "sdk_retry" {
+				if err != nil || !got.Admitted || got.Code != "already_admitted" || got.Delivery != ports.DispatchDeliveryManagedQueue || budget.callbacks != 2 || f.commits != 2 {
+					t.Fatalf("SDK did not resolve with original: admitted=%t code=%q err=%v callbacks=%d commits=%d", got.Admitted, got.Code, err, budget.callbacks, f.commits)
+				}
+			} else {
+				wantCallbacks := 2
+				if mode == "unresolved_then_replay" {
+					wantCallbacks = 1
+				}
+				if !errors.Is(err, domain.ErrMembershipDenied) || !reflect.DeepEqual(got, bare) || budget.callbacks != wantCallbacks || f.commits != 1 {
+					t.Fatalf("unconfirmed/unauthorized outcome escaped: admitted=%t code=%q err=%v callbacks=%d commits=%d", got.Admitted, got.Code, err, budget.callbacks, f.commits)
+				}
+			}
+			if ackCalls != 1 || initialStatements > ownedAuthorityMaxStatements || budget.statements != f.queries+f.writes || budget.statements > ownedAuthorityMaxTotalStatements || budget.bytes > ownedAuthorityMaxBytes || budget.writes != 11 {
+				t.Fatalf("unexpected logical budget: ACKs=%d first=%d total=%d bytes=%d writes=%d", ackCalls, initialStatements, budget.statements, budget.bytes, budget.writes)
+			}
+			if mode == "unresolved_then_replay" {
+				// A later explicit recovery may have a new requested hold horizon;
+				// this does not extend or reissue the committed original reservation.
+				request.Now, request.HoldUntil = f.at, request.HoldUntil.Add(time.Second)
+				got, err := store.admitManagedResourceDispatchV2(t.Context(), request)
+				if err != nil || !got.Admitted || got.Code != "already_admitted" || f.commits != 2 {
+					t.Fatalf("explicit recovery did not confirm original: admitted=%t code=%q err=%v commits=%d", got.Admitted, got.Code, err, f.commits)
+				}
+			}
+			if f.writes != 11 || len(expiry) != 1 || !reflect.DeepEqual(original, g.rows) || !reflect.DeepEqual(expiry, f.expiry) ||
+				!reflect.DeepEqual(slot, f.slot) || !reflect.DeepEqual(reservation, f.quota) || g.rows["counters"][0] != int64(1) {
+				t.Fatalf("commit recovery changed durable graph or duplicated capacity: writes=%d expiry-rows=%d", f.writes, len(f.expiry))
+			}
+			var job domain.WorkerJob
+			if err := json.Unmarshal([]byte(g.rows["job"][0].(string)), &job); err != nil || !job.CreatedAt.Equal(originalTime) || job.ReservationID != request.ReservationID {
+				t.Fatalf("commit recovery lost original job timestamp/identity: %v", err)
 			}
 		})
 	}

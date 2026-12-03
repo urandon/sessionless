@@ -59,6 +59,10 @@ func (tx managedHoldSQLTx) Commit() error {
 	tx.owner.slot = append([]driver.Value(nil), tx.owner.pendingSlot...)
 	if g := tx.owner.dispatch; g != nil {
 		g.rows = cloneLocalInstallationRows(g.pending)
+		if ack := g.firstCommitACK; ack != nil {
+			g.firstCommitACK = nil
+			return ack()
+		}
 	}
 	return nil
 }

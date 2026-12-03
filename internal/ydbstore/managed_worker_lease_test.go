@@ -273,10 +273,32 @@ func assertManagedWorkerStartsOnce(t *testing.T, f *managedHoldSQLFixture, store
 	}
 	state, writes := cloneLocalInstallationRows(g.rows), f.writes
 	f.at = f.at.Add(time.Second)
-	if err := store.startPublishedManagedWorkerJobV2(ctx, envelope, lease); err != nil || f.writes != writes || !reflect.DeepEqual(state, g.rows) {
+	// The ordinary Manager claims before Start on every received receipt.
+	// Exercise that order after the lost running commit, not Start alone.
+	reclaimed, err := store.claimPublishedManagedWorkerLeaseV2(ctx, envelope, claim)
+	if err != nil || !reflect.DeepEqual(reclaimed, lease) || f.writes != writes || !reflect.DeepEqual(state, g.rows) {
+		t.Fatalf("running redelivery did not recover its exact original first fence: err=%v", err)
+	}
+	if err := store.startPublishedManagedWorkerJobV2(ctx, envelope, reclaimed); err != nil || f.writes != writes || !reflect.DeepEqual(state, g.rows) {
 		t.Fatalf("confirmed start replay refreshed or charged the first start: err=%v", err)
 	}
-	if got, err := store.claimPublishedManagedWorkerLeaseV2(ctx, envelope, claim); !errors.Is(err, domain.ErrMembershipDenied) || got != (domain.Lease{}) || f.writes != writes {
-		t.Fatalf("running redelivery re-entered first claim: err=%v", err)
+	for _, fault := range []string{"running_without_head", "running_foreign_claim", "running_zero_active"} {
+		t.Run(fault, func(t *testing.T) {
+			asked := claim
+			g.rows = cloneLocalInstallationRows(state)
+			switch fault {
+			case "running_without_head":
+				delete(g.rows, "lease-head")
+			case "running_foreign_claim":
+				asked.LeaseID = "other-lease"
+			case "running_zero_active":
+				g.rows["counters"][1] = int64(0)
+			}
+			broken := cloneLocalInstallationRows(g.rows)
+			if got, err := store.claimPublishedManagedWorkerLeaseV2(t.Context(), envelope, asked); !errors.Is(err, domain.ErrMembershipDenied) || got != (domain.Lease{}) ||
+				f.writes != writes || !reflect.DeepEqual(broken, g.rows) {
+				t.Fatalf("running redelivery re-created lease authority: err=%v", err)
+			}
+		})
 	}
 }

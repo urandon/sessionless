@@ -47,7 +47,7 @@ func (store *Store) claimPublishedManagedWorkerLeaseV2(ctx context.Context, enve
 	err := store.ownedAuthorityTx(ctx, func(ctx context.Context, q *ownedAuthorityQuery) error {
 		result, pending = domain.Lease{}, false
 		q.metadataCache = make(map[string]ownedMetadataCacheEntry)
-		checked, err := store.checkManagedWorkerPublicationV2(ctx, q, verifier, envelope, claim, false)
+		checked, err := store.checkManagedWorkerPublicationV2(ctx, q, verifier, envelope, claim)
 		if err != nil {
 			return err
 		}
@@ -75,13 +75,13 @@ type checkedManagedWorkerV2 struct {
 }
 
 func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *ownedAuthorityQuery, verifier *managedsource.VerifierV1,
-	envelope queuecontract.Envelope, claim LeaseClaim, allowStartedReplay bool) (checkedManagedWorkerV2, error) {
+	envelope queuecontract.Envelope, claim LeaseClaim) (checkedManagedWorkerV2, error) {
 	deny := func() (checkedManagedWorkerV2, error) {
 		return checkedManagedWorkerV2{}, q.budget.deny()
 	}
 	loaded, err := loadOwnedWorkerJob(ctx, q, claim.TenantID, claim.RunID, claim.AttemptID)
 	queued := loaded.Run.Status == domain.RunQueued && loaded.Run.StartedAt == nil && loaded.Attempt.Status == domain.AttemptCreated && loaded.Attempt.WorkerID == ""
-	started := allowStartedReplay && loaded.Run.Status == domain.RunRunning && loaded.Run.StartedAt != nil &&
+	started := loaded.Run.Status == domain.RunRunning && loaded.Run.StartedAt != nil &&
 		loaded.Attempt.Status == domain.AttemptRunning && loaded.Attempt.WorkerID == claim.WorkerID
 	if err != nil || (!queued && !started) || loaded.Run.CancellationRequestedAt != nil || loaded.Run.ManagedCapacityAssociation == nil ||
 		loaded.Attempt.UpdatedAt.After(q.at) || loaded.Job.CreatedAt.After(q.at) ||
@@ -129,7 +129,7 @@ func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *owne
 		return deny()
 	}
 	_, ready, err := readManagedDispatchReadyV2(ctx, q, outbox)
-	if err != nil || ready != (outbox.Status == domain.DispatchPending) {
+	if err != nil || ready != (outbox.Status == domain.DispatchPending) || (started && outbox.Status != domain.DispatchPublished) {
 		return deny()
 	}
 	return checkedManagedWorkerV2{job: loaded, source: source, published: outbox.Status == domain.DispatchPublished, queue: queue, active: active}, nil
@@ -149,9 +149,16 @@ func (store *Store) commitManagedFirstWorkerLeaseV2(ctx context.Context, q *owne
 		if headID != string(claim.LeaseID) || fence != 1 {
 			return deny()
 		}
-		return readManagedConfirmedWorkerLeaseV2(ctx, q, loaded, source, claim, bucket, fence)
+		lease, err := readManagedConfirmedWorkerLeaseV2(ctx, q, loaded, source, claim, bucket, fence)
+		if err != nil || (loaded.Run.Status == domain.RunRunning && !managedWorkerStartedWithinLeaseV2(loaded.Run, loaded.Attempt, lease)) {
+			return deny()
+		}
+		return lease, nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
+	// Ordinary receipt redelivery claims before it calls Start again. If a
+	// start commit was lost, Running can observe its original head, never mint
+	// a replacement. A missing head here belongs to future reconciliation.
+	if !errors.Is(err, sql.ErrNoRows) || loaded.Run.Status != domain.RunQueued {
 		return deny()
 	}
 	var orphan string
@@ -188,6 +195,10 @@ func (store *Store) commitManagedFirstWorkerLeaseV2(ctx context.Context, q *owne
 		return domain.Lease{}, err
 	}
 	return lease, nil
+}
+
+func managedWorkerStartedWithinLeaseV2(run domain.Run, attempt domain.Attempt, lease domain.Lease) bool {
+	return run.StartedAt != nil && !run.StartedAt.Before(lease.AcquiredAt) && run.StartedAt.Before(lease.ExpiresAt) && !attempt.UpdatedAt.Before(*run.StartedAt)
 }
 
 func readManagedConfirmedWorkerLeaseV2(ctx context.Context, q *ownedAuthorityQuery, loaded ports.WorkerJobState,

@@ -35,7 +35,7 @@ func (store *Store) startPublishedManagedWorkerJobV2(ctx context.Context, envelo
 	}
 	return store.ownedAuthorityTx(ctx, func(ctx context.Context, q *ownedAuthorityQuery) error {
 		q.metadataCache = make(map[string]ownedMetadataCacheEntry)
-		checked, err := store.checkManagedWorkerPublicationV2(ctx, q, verifier, envelope, claim, true)
+		checked, err := store.checkManagedWorkerPublicationV2(ctx, q, verifier, envelope, claim)
 		if err != nil || !checked.published {
 			return q.budget.deny()
 		}
@@ -65,8 +65,7 @@ func (store *Store) commitManagedWorkerStartV2(ctx context.Context, q *ownedAuth
 		return q.budget.deny()
 	}
 	if run.Status == domain.RunRunning {
-		if run.StartedAt == nil || run.StartedAt.Before(lease.AcquiredAt) || !run.StartedAt.Before(lease.ExpiresAt) ||
-			attempt.UpdatedAt.Before(*run.StartedAt) {
+		if !managedWorkerStartedWithinLeaseV2(run, attempt, lease) {
 			return q.budget.deny()
 		}
 		return nil

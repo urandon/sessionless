@@ -180,7 +180,7 @@ func TestLocalSearchConsentExpiryStopUsesLastSharedPollAndBytes(t *testing.T) {
 }
 
 func TestLocalSearchConsentExpiryNeverRecoversStickyFailureOrCaps(t *testing.T) {
-	for _, mode := range []string{"read_error", "caller_cancelled", "earlier_deadline", "poll_cap", "byte_cap", "terminal_error", "terminal_overflow"} {
+	for _, mode := range []string{"read_error", "in_flight_read_at_cutoff", "caller_cancelled", "earlier_deadline", "poll_cap", "byte_cap", "terminal_error", "terminal_overflow"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
@@ -192,6 +192,16 @@ func TestLocalSearchConsentExpiryNeverRecoversStickyFailureOrCaps(t *testing.T) 
 					call, finish, err := w.pollContext(ctx, deadline)
 					if err != nil || chargeOwnedAuthorityBody(call, 23) != nil || finish(errors.New("actual failed read")) == nil || w.bytes != 60 {
 						t.Fatal("failed read setup lost charges")
+					}
+				case "in_flight_read_at_cutoff":
+					call, finish, err := w.pollContext(ctx, deadline)
+					if err != nil || chargeOwnedAuthorityBody(call, 23) != nil {
+						t.Fatal("expected an admitted original read with actual charges")
+					}
+					<-call.Done()
+					if !errors.Is(call.Err(), context.DeadlineExceeded) || !time.Now().Equal(deadline) ||
+						finish(call.Err()) == nil || !w.failed || w.expiryPending || w.bytes != 60 {
+						t.Fatal("in-flight cutoff was converted to healthy expiry or refunded charges")
 					}
 				case "caller_cancelled":
 					var cancel context.CancelFunc

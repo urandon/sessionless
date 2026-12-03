@@ -62,6 +62,11 @@ type searchLoopPeer struct {
 
 func newSearchLoopPeer(t *testing.T, model bool, attempts int, failureMode string) *searchLoopPeer {
 	t.Helper()
+	return newSearchLoopPeerAt(t, model, attempts, failureMode, time.Time{})
+}
+
+func newSearchLoopPeerAt(t *testing.T, model bool, attempts int, failureMode string, firstReplyNotBefore time.Time) *searchLoopPeer {
+	t.Helper()
 	if attempts < 1 || attempts > 2 || failureMode != "" && !domain.SearchFailureStopV4(failureMode) {
 		t.Fatal("closed one/two-attempt controlled peer")
 	}
@@ -83,6 +88,16 @@ func newSearchLoopPeer(t *testing.T, model bool, attempts int, failureMode strin
 			return
 		}
 		p.bodies = append(p.bodies, body)
+		if model && n == 1 && !firstReplyNotBefore.IsZero() {
+			// Give the expiry scenarios a specific temporal input: the actual
+			// MODEL response (hence Pending and its first poll) can only occur
+			// within the final healthy cadence interval. This is not a sleep
+			// used to infer readiness; the test still awaits actual commits.
+			if err := waitSearchFixturePhase(r.Context(), firstReplyNotBefore); err != nil {
+				p.failures = append(p.failures, "controlled MODEL expired before the scheduled response")
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if !model {
 			var request struct {
@@ -151,6 +166,18 @@ func newSearchLoopPeer(t *testing.T, model bool, attempts int, failureMode strin
 		}
 	})
 	return p
+}
+
+func waitSearchFixturePhase(ctx context.Context, at time.Time) error {
+	if delay := time.Until(at); delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+		}
+	}
+	return ctx.Err()
 }
 
 type searchLoopRemoteConn struct{ net.Conn }
@@ -365,7 +392,16 @@ func TestLocalSessionWebSearchOfflineIdentityV2RevisionChangeDeniesSearch(t *tes
 
 func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutation, failureMode string, rotateCurrentCredential bool, grantExpiry time.Time, identityProvider domain.IdentityProvider) {
 	t.Helper()
-	model, search := newSearchLoopPeer(t, true, attempts, failureMode), newSearchLoopPeer(t, false, attempts, failureMode)
+	var modelNotBefore time.Time
+	if !grantExpiry.IsZero() {
+		// Production polls at least five seconds apart. Place the actual
+		// MODEL reply no earlier than expiry-4s: the first authenticated
+		// Pending poll can complete, but a second cannot start just before
+		// the cutoff and fail mid-read. The original signed expiry is fixed
+		// at intake; no runtime, profile, SQL or timeout behavior changes.
+		modelNotBefore = grantExpiry.Add(-4 * time.Second)
+	}
+	model, search := newSearchLoopPeerAt(t, true, attempts, failureMode, modelNotBefore), newSearchLoopPeer(t, false, attempts, failureMode)
 	var seed *ydbstore.LocalSearchWebSeed
 	if identityProvider == "" {
 		seed = ydbstore.NewLocalSearchWebSeed(t, model.server.URL+"/v1", grantExpiry, compactioncontext.InstructionVersionV1)
@@ -494,6 +530,14 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 		}
 		waitPending, stopWaiting := context.WithCancel(ctx)
 		defer stopWaiting()
+		if !modelNotBefore.IsZero() {
+			// Give setup time before the scripted light-weight MODEL response,
+			// but hold it at most three seconds after the worker starts. This
+			// fits the original five-second MODEL timeout unchanged.
+			if err := waitSearchFixturePhase(ctx, modelNotBefore.Add(-3*time.Second)); err != nil {
+				t.Fatalf("failed to start original worker inside expiry fixture phase: %v", err)
+			}
+		}
 		go func() {
 			out, err := runtime.RunOnceSearchOffline(ctx, q, search.lookup, search.dial, search.roots, shutdown)
 			done <- completion{out, err}
@@ -552,7 +596,8 @@ func runLocalSessionWebSearchOffline(t *testing.T, attempts int, authorityMutati
 				t.Fatalf("authenticated original consent decision status=%d body=%s SQL=%s", decision.Code, decision.Body.String(), seed.LastError())
 			}
 		} else {
-			if !pending.ExpiresAt.Equal(grantExpiry) || !seed.Installation.GrantV2.ExpiresAt.Equal(grantExpiry) || !pending.CreatedAt.Before(grantExpiry) || !grantExpiry.Before(seed.Installation.Configuration.ExpiresAt) {
+			if !pending.ExpiresAt.Equal(grantExpiry) || !seed.Installation.GrantV2.ExpiresAt.Equal(grantExpiry) ||
+				pending.CreatedAt.Before(modelNotBefore) || !pending.CreatedAt.Before(grantExpiry) || !grantExpiry.Before(seed.Installation.Configuration.ExpiresAt) {
 				t.Fatal("genuine request did not seal the pre-intake shorter grant cutoff")
 			}
 			if pendingBoundary == nil {

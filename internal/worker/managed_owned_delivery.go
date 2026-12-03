@@ -62,11 +62,14 @@ func (manager *Manager) runManagedOwnedDeliveryV2(ctx context.Context, message p
 		!reflect.DeepEqual(grant.Authority.ExecutionPlacementV2, loaded.Job.ExecutionPlacementV2) {
 		return deny()
 	}
-	// Setup has its own original budget in the Store/runner. It cannot grant
-	// a fresh runtime window; the narrower original invocation deadline wins.
+	// Preparation must still start within its original grant. The full loop
+	// also has its own admitted deadline (including lease and max runtime);
+	// opening preparation neither renews nor replaces that deadline.
 	now = manager.clock.Now().UTC()
-	remaining := grant.GrantExpiresAt.Sub(now)
-	if remaining <= 0 || !entry.Lease.ActiveAt(now) || grant.Authority.ValidateAt(now) != nil {
+	remaining := grant.Authority.InvocationDeadline.Sub(now)
+	if !now.Before(grant.GrantExpiresAt) || remaining <= 0 || !entry.Lease.ActiveAt(now) ||
+		grant.Authority.InvocationDeadline.After(entry.Lease.AcquiredAt.Add(loaded.Job.Limits.MaxRuntime)) ||
+		grant.Authority.ValidateAt(now) != nil {
 		return deny()
 	}
 	runCtx, cancel := context.WithTimeout(ctx, remaining)

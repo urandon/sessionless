@@ -99,20 +99,17 @@ func (store *Store) checkManagedDispatchAckOriginalV2(ctx context.Context, q *ow
 }
 
 func writeManagedDispatchAckV2(ctx context.Context, q *ownedAuthorityQuery, outbox domain.DispatchOutbox) error {
-	bucket, err := ydbpartition.BucketV1(string(outbox.ID))
+	key, ready, err := readManagedDispatchReadyV2(ctx, q, outbox)
 	if err != nil {
-		return q.budget.deny()
+		return err
 	}
-	key := []any{bucket, outbox.CreatedAt, outbox.TenantID, outbox.ID}
-	var indexedRun, indexedAttempt string
-	err = q.scanMetadata(ctx, managedDispatchAckReadySQL, key, &indexedRun, &indexedAttempt)
 	if outbox.Status == domain.DispatchPublished {
-		if !errors.Is(err, sql.ErrNoRows) {
+		if ready {
 			return q.budget.deny() // never repair a partial acknowledgement
 		}
 		return nil
 	}
-	if err != nil || indexedRun != string(outbox.RunID) || indexedAttempt != string(outbox.AttemptID) || outbox.Transition(domain.DispatchPublished, q.at) != nil {
+	if !ready || outbox.Transition(domain.DispatchPublished, q.at) != nil {
 		return q.budget.deny()
 	}
 	payload, err := marshal(outbox)
@@ -125,4 +122,21 @@ func writeManagedDispatchAckV2(ctx context.Context, q *ownedAuthorityQuery, outb
 	// This receipt never moves retention or overwrites the original key/tuple.
 	_, err = q.ExecContext(ctx, managedDispatchAckPublishSQL, outbox.Status, outbox.UpdatedAt, payload, outbox.TenantID, outbox.ID)
 	return err
+}
+
+func readManagedDispatchReadyV2(ctx context.Context, q *ownedAuthorityQuery, outbox domain.DispatchOutbox) ([]any, bool, error) {
+	bucket, err := ydbpartition.BucketV1(string(outbox.ID))
+	if err != nil {
+		return nil, false, q.budget.deny()
+	}
+	key := []any{bucket, outbox.CreatedAt, outbox.TenantID, outbox.ID}
+	var indexedRun, indexedAttempt string
+	err = q.scanMetadata(ctx, managedDispatchAckReadySQL, key, &indexedRun, &indexedAttempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return key, false, nil
+	}
+	if err != nil || indexedRun != string(outbox.RunID) || indexedAttempt != string(outbox.AttemptID) {
+		return nil, false, q.budget.deny()
+	}
+	return key, true, nil
 }

@@ -228,7 +228,7 @@ func (dispatcher *Dispatcher) dispatchCandidate(
 	switch admission.Delivery {
 	case ports.DispatchDeliveryManagedQueue:
 		envelope := queuecontract.Envelope{
-			Schema: queuecontract.SchemaV1, MessageID: stableMessageID(candidate.OutboxID),
+			Schema: queuecontract.SchemaV1, MessageID: queuecontract.DispatchMessageID(candidate.OutboxID),
 			Kind: queuecontract.KindDispatchRun, TenantID: candidate.TenantID,
 			SubjectID: string(candidate.RunID), EnqueuedAt: now,
 		}
@@ -266,10 +266,6 @@ func dispatchOutcome(delivery ports.DispatchDelivery) string {
 
 func stableReservationID(outboxID domain.DispatchOutboxID) domain.QuotaReservationID {
 	return domain.QuotaReservationID(stableIdentifier("qrs", string(outboxID)))
-}
-
-func stableMessageID(outboxID domain.DispatchOutboxID) domain.MessageID {
-	return domain.MessageID(stableIdentifier("msg", string(outboxID)))
 }
 
 func stableIdentifier(prefix, value string) string {

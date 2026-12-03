@@ -30,6 +30,7 @@ func managedCapacityProjectionFixture(t *testing.T) (domain.Run, domain.Attempt,
 	a := domain.ManagedCapacityAssociationV1{Version: 1, TenantID: run.TenantID, OwnerUserID: job.CredentialOwnerUserID, ResourceKind: p.Resource.Kind, ResourceID: p.Resource.ResourceID}
 	run.SubscriptionConnectionID, run.ManagedCapacityAssociation = "", &a
 	job.ManagedCapacityAssociation, outbox.ManagedCapacityAssociation = &a, &a
+	job.ManagedDispatchOutboxID = outbox.ID
 	job.OwnedExecutionSourceRecord, outbox.OwnedExecutionSourceRecord = string(record), string(record)
 	job.ExecutionPlacementV2, outbox.ExecutionPlacementV2 = pkg.Placement, pkg.Placement
 	job.HarnessBinding, outbox.HarnessBinding = pkg.Binding, pkg.Binding

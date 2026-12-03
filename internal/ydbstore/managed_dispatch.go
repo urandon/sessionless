@@ -227,7 +227,7 @@ func managedDispatchWorkerJobV2(run domain.Run, outbox domain.DispatchOutbox, re
 		ContextSnapshot: outbox.ContextSnapshot, ContextWindow: window, WorkspaceSnapshot: outbox.WorkspaceSnapshot,
 		SkillBundle: outbox.SkillBundle, AllowedMCPServers: outbox.AllowedMCPServers, CredentialOwnerUserID: outbox.CredentialOwnerUserID,
 		ExecutionPlacementV2: outbox.ExecutionPlacementV2, HarnessBinding: outbox.HarnessBinding, SubstrateBinding: outbox.SubstrateBinding,
-		AdmissionCostCeiling: outbox.AdmissionCostCeiling, ManagedCapacityAssociation: run.ManagedCapacityAssociation,
+		AdmissionCostCeiling: outbox.AdmissionCostCeiling, ManagedCapacityAssociation: run.ManagedCapacityAssociation, ManagedDispatchOutboxID: outbox.ID,
 		OwnedExecutionSourceRecord: outbox.OwnedExecutionSourceRecord, Limits: request.Limits, Origin: outbox.Origin, CreatedAt: at,
 	}
 	return job.Clone()

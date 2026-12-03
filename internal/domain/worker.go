@@ -28,6 +28,9 @@ type WorkerJob struct {
 	AdmissionCostCeiling       *AdmissionCostCeilingV2       `json:"admission_cost_ceiling,omitempty"`
 	LocalCapacityAssociation   *LocalCapacityAssociationV1   `json:"local_capacity_association,omitempty"`
 	ManagedCapacityAssociation *ManagedCapacityAssociationV1 `json:"managed_capacity_association,omitempty"`
+	// This immutable locator lets the managed consumer point-verify publication
+	// of the exact admitted outbox before taking any lease. It is not a receipt.
+	ManagedDispatchOutboxID DispatchOutboxID `json:"managed_dispatch_outbox_id,omitempty"`
 	// Original strict ingress bytes; missing final admission is NEVER recovered
 	// from this historical job projection.
 	OwnedExecutionSourceRecord string               `json:"owned_execution_source_record,omitempty"`
@@ -95,6 +98,13 @@ func (job WorkerJob) ValidateForRun(run Run) error {
 	}
 	if err := job.ReservationID.Validate(); err != nil {
 		return err
+	}
+	if job.ManagedCapacityAssociation != nil {
+		if err := job.ManagedDispatchOutboxID.Validate(); err != nil {
+			return err
+		}
+	} else if job.ManagedDispatchOutboxID != "" {
+		return ValidationError{Field: "worker_job.managed_dispatch_outbox_id", Reason: "requires the managed capacity arm"}
 	}
 	if err := job.InputManifestID.Validate(); err != nil {
 		return err

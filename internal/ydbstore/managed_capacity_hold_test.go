@@ -109,6 +109,20 @@ func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement stri
 		}
 		row = f.pendingQuota
 	default:
+		if f.dispatch != nil {
+			bounded, _, _ := ownedCanonicalJSONSelect(`SELECT payload FROM quota_reservations WHERE tenant_id=$1 AND quota_reservation_id=$2`)
+			if statement == bounded {
+				if len(args) != 2 || args[0].Value != string(f.run.TenantID) || args[1].Value != string(f.reservationID) {
+					return nil, errManagedStorageFixture
+				}
+				f.queries++
+				f.queriesThisTx++
+				if len(f.pendingQuota) != 0 {
+					row = f.pendingQuota[:1]
+				}
+				return &explanationFixtureRows{values: row}, ctx.Err()
+			}
+		}
 		extra, ok := f.authorityReads[statement]
 		if !ok && f.dispatch != nil {
 			extra, ok = f.dispatch.lookup(statement)

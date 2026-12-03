@@ -24,6 +24,7 @@ type managedDispatchFixtureGraph struct {
 	snapshots      [][]driver.Value
 	snapshotReads  int
 	firstCommitACK func() error // first commit persists every row before returning this ACK
+	leaseClaim     *LeaseClaim
 }
 
 type managedDispatchSnapshotRows struct {
@@ -66,6 +67,9 @@ func (g *managedDispatchFixtureGraph) lookup(statement string) (managedHoldAutho
 	case `SELECT SUBSTRING(CAST(record AS String), 0, 8193) FROM run_explanation_heads_v1 WHERE tenant_id=$1 AND run_id=$2`:
 		return query("explanation", string(run.TenantID), string(run.ID))
 	}
+	if read, ok := g.lookupLease(statement); ok {
+		return read, true
+	}
 	for _, read := range []struct {
 		query, key, id string
 	}{
@@ -73,6 +77,7 @@ func (g *managedDispatchFixtureGraph) lookup(statement string) (managedHoldAutho
 		{`SELECT payload FROM dispatch_outbox WHERE tenant_id = $1 AND dispatch_outbox_id = $2`, "outbox", string(o.ID)},
 		{`SELECT payload FROM worker_jobs WHERE tenant_id=$1 AND run_id=$2`, "job", string(run.ID)},
 		{`SELECT payload FROM artifact_manifests WHERE tenant_id = $1 AND artifact_manifest_id = $2`, "manifest", string(o.InputManifestID)},
+		{`SELECT payload FROM artifact_manifests WHERE tenant_id=$1 AND artifact_manifest_id=$2`, "manifest", string(o.InputManifestID)},
 	} {
 		if bounded, _, ok := ownedCanonicalJSONSelect(read.query); ok && bounded == statement {
 			return query(read.key, string(run.TenantID), read.id)
@@ -143,7 +148,7 @@ func (g *managedDispatchFixtureGraph) write(statement string, v []driver.Value) 
 		case strings.HasPrefix(statement, "UPSERT INTO audit_events") && len(v) == 10 && v[0] == string(run.TenantID) && v[4] == "scheduler.admitted" && v[6] == string(run.ID):
 			pending["audit"] = append([]driver.Value(nil), v...)
 		default:
-			return nil, errManagedStorageFixture
+			return g.writeLease(statement, v)
 		}
 	}
 	return driver.RowsAffected(1), nil

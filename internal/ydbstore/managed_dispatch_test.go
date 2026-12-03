@@ -159,7 +159,7 @@ func (g *managedDispatchFixtureGraph) write(statement string, v []driver.Value) 
 			return nil, errManagedStorageFixture
 		}
 		pending["counters"] = append([]driver.Value(nil), v[:3]...)
-	case ownedAttemptEffectParentInsertSQL, ownedAttemptPreparationBurnUpdateSQL, ownedOperationAccountingWriteSQL:
+	case ownedAttemptEffectParentInsertSQL, ownedAttemptPreparationBurnUpdateSQL, ownedOperationAccountingWriteSQL, ownedAllocationRegistrationCreateSQL:
 		return g.writeManagedEffect(statement, v)
 	default:
 		switch {

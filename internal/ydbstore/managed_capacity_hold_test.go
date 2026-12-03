@@ -24,6 +24,12 @@ type managedHoldSQLFixture struct {
 	bucket            uint32
 	physicalKey       string
 	slot, pendingSlot []driver.Value
+	authorityReads    map[string]managedHoldAuthorityRead
+}
+
+type managedHoldAuthorityRead struct {
+	args []driver.Value
+	row  []driver.Value
 }
 
 func (f *managedHoldSQLFixture) Connect(context.Context) (driver.Conn, error) { return f, nil }
@@ -66,7 +72,18 @@ func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement stri
 		}
 		row = f.pendingExpiry[quotaCapacityExpiryKey(args[0].Value, args[1].Value, args[2].Value, args[3].Value)]
 	default:
-		return f.quotaCapacitySQLFixture.QueryContext(ctx, statement, args)
+		extra, ok := f.authorityReads[statement]
+		if !ok {
+			return f.quotaCapacitySQLFixture.QueryContext(ctx, statement, args)
+		}
+		actual := make([]driver.Value, len(args))
+		for i := range args {
+			actual[i] = args[i].Value
+		}
+		if !reflect.DeepEqual(actual, extra.args) {
+			return nil, errManagedStorageFixture
+		}
+		row = extra.row
 	}
 	f.queries++
 	f.queriesThisTx++

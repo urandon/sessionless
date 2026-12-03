@@ -60,8 +60,17 @@ type managedOriginalState struct {
 	mu       sync.RWMutex
 	lifetime context.Context
 	view     *viewState
+	identity managedOriginalIdentity
 	items    []managedOriginalBody
 	released bool
+}
+
+type managedOriginalIdentity struct {
+	tenant  domain.TenantID
+	session domain.SessionID
+	owner   domain.UserID
+	run     domain.RunID
+	attempt domain.AttemptID
 }
 
 // ManagedOriginalOpenerV1 is the scoped BlobStore.Open shape. Open must honor
@@ -89,7 +98,10 @@ func (view *ViewV1) CaptureManagedOriginalsV1(
 	if err != nil {
 		return nil, err
 	}
-	state := &managedOriginalState{lifetime: lifetime, view: view.state, items: selected}
+	state := &managedOriginalState{
+		lifetime: lifetime, view: view.state, items: selected,
+		identity: managedOriginalIdentity{job.TenantID, job.SessionID, job.CredentialOwnerUserID, job.RunID, job.AttemptID},
+	}
 	result := &ManagedOriginalsV1{state: state}
 	ok := false
 	defer func() {
@@ -133,7 +145,7 @@ func (view *ViewV1) CaptureManagedOriginalsV1(
 	return result, nil
 }
 
-func (view *ViewV1) selectManagedOriginals(ctx context.Context, job domain.WorkerJob, limits ManagedMediaLimitsV1) ([]managedOriginalBody, error) {
+func admitsManagedOriginalJob(job domain.WorkerJob) bool {
 	policy := job.HarnessBinding.AgentLoopPolicy
 	if job.ContextWindow == nil || job.ContextWindow.Validate() != nil ||
 		job.ExecutionPlacementV2.Kind != domain.ExecutionPlacementManaged ||
@@ -145,8 +157,23 @@ func (view *ViewV1) selectManagedOriginals(ctx context.Context, job domain.Worke
 		job.SubstrateBinding == nil || job.SubstrateBinding.Kind == "" || job.SubstrateBinding.Kind == domain.SubstrateLocalDevelopmentV1 ||
 		job.LocalCapacityAssociation != nil || job.CredentialOwnerUserID.Validate() != nil ||
 		job.RunID.Validate() != nil || job.AttemptID.Validate() != nil {
+		return false
+	}
+	return true
+}
+
+func matchesManagedOriginalTrigger(job domain.WorkerJob, event domain.SessionEvent) bool {
+	return job.ContextWindow != nil && event.Sequence == job.ContextWindow.ThroughSequence &&
+		event.TenantID == job.TenantID && event.SessionID == job.SessionID && event.ID == job.TriggerEventID &&
+		event.Kind == domain.SessionEventUserMessage && event.RunID != nil && *event.RunID == job.RunID &&
+		event.AuthorUserID != nil && *event.AuthorUserID == job.CredentialOwnerUserID
+}
+
+func (view *ViewV1) selectManagedOriginals(ctx context.Context, job domain.WorkerJob, limits ManagedMediaLimitsV1) ([]managedOriginalBody, error) {
+	if !admitsManagedOriginalJob(job) {
 		return nil, ErrManagedOriginals
 	}
+	policy := job.HarnessBinding.AgentLoopPolicy
 	allowFile, allowImage := slices.Contains(policy.InputModalities, domain.AgentInputFileV1), slices.Contains(policy.InputModalities, domain.AgentInputImageV1)
 	state := view.state
 	state.mu.RLock()
@@ -157,10 +184,7 @@ func (view *ViewV1) selectManagedOriginals(ctx context.Context, job domain.Worke
 		uint64(n) > job.Limits.EffectiveMaxContextEvents() || state.bytes > viewLimit {
 		return nil, ErrManagedOriginals
 	}
-	last := state.records[n-1].Event
-	if last.TenantID != job.TenantID || last.SessionID != job.SessionID || last.ID != job.TriggerEventID ||
-		last.Kind != domain.SessionEventUserMessage || last.RunID == nil || *last.RunID != job.RunID ||
-		last.AuthorUserID == nil || *last.AuthorUserID != job.CredentialOwnerUserID {
+	if !matchesManagedOriginalTrigger(job, state.records[n-1].Event) {
 		return nil, ErrManagedOriginals
 	}
 	remaining := min(limits.TotalBytes, viewLimit-state.bytes)
@@ -328,6 +352,7 @@ func (value *ManagedOriginalsV1) Release() {
 		clear(s.items[i].body)
 	}
 	s.items, s.lifetime, s.view, s.released = nil, nil, nil, true
+	s.identity = managedOriginalIdentity{}
 }
 
 func (ManagedOriginalsV1) MarshalJSON() ([]byte, error) { return nil, ErrManagedOriginals }

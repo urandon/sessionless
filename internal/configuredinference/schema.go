@@ -40,6 +40,23 @@ func ValidateToolSchemaV1(raw json.RawMessage, effective domain.ConfiguredInfere
 	return err
 }
 
+// ValidateToolArgumentsV1 uses the same closed, bounded schema as the request
+// and response codecs. It validates data, not a tool grant or permission.
+func ValidateToolArgumentsV1(raw, arguments []byte, effective domain.ConfiguredInferenceLimitsV1) error {
+	if effective.Validate() != nil {
+		return ErrContract
+	}
+	schema, err := compileToolSchemaV1(raw, effective)
+	if err != nil {
+		return err
+	}
+	value, err := strictJSON(arguments, effective.ToolArgumentsBytes, effective.JSONDepth, effective.JSONMembers)
+	if err != nil || !schema.accepts(value) {
+		return ErrContract
+	}
+	return nil
+}
+
 // Both callers have validated effective limits. Keep the original wire-relative
 // JSON decode and closed object-root compilation in one path; the explicit
 // guard also prevents subtracting four from an insufficient unsigned budget.

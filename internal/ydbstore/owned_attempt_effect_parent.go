@@ -309,6 +309,15 @@ func loadOwnedEffectWorkerJob(ctx context.Context, q *ownedAuthorityQuery, reque
 // The pre-lease worker join has locators, not a fabricated lease/effect claim.
 // Both callers consume the same bounded canonical row decoder.
 func loadOwnedWorkerJob(ctx context.Context, q *ownedAuthorityQuery, tenantID domain.TenantID, runID domain.RunID, attemptID domain.AttemptID) (ports.WorkerJobState, error) {
+	if attemptID.Validate() != nil {
+		return ports.WorkerJobState{}, q.budget.deny()
+	}
+	return loadOwnedWorkerJobV2(ctx, q, tenantID, runID, attemptID)
+}
+
+// A published delivery names the Run, not the Attempt. The managed delivery
+// loader alone derives the attempt from the exact canonical WorkerJob row.
+func loadOwnedWorkerJobV2(ctx context.Context, q *ownedAuthorityQuery, tenantID domain.TenantID, runID domain.RunID, expectedAttempt domain.AttemptID) (ports.WorkerJobState, error) {
 	var v ports.WorkerJobState
 	for _, item := range []struct {
 		statement string
@@ -317,18 +326,22 @@ func loadOwnedWorkerJob(ctx context.Context, q *ownedAuthorityQuery, tenantID do
 	}{
 		{"SELECT payload FROM runs WHERE tenant_id = $1 AND run_id = $2", []any{tenantID, runID}, &v.Run},
 		{"SELECT payload FROM worker_jobs WHERE tenant_id=$1 AND run_id=$2", []any{tenantID, runID}, &v.Job},
-		{"SELECT payload FROM attempts WHERE tenant_id = $1 AND attempt_id = $2", []any{tenantID, attemptID}, &v.Attempt},
 	} {
 		raw, err := q.readCanonicalJSON(ctx, item.statement, item.args...)
 		if err != nil || decodeOwnedEffectCanonicalJSON(raw, item.target) != nil {
 			return ports.WorkerJobState{}, q.budget.deny()
 		}
 	}
+	attemptID := v.Job.AttemptID
+	if attemptID.Validate() != nil || (expectedAttempt != "" && attemptID != expectedAttempt) {
+		return ports.WorkerJobState{}, q.budget.deny()
+	}
 	for _, item := range []struct {
 		statement string
 		args      []any
 		target    any
 	}{
+		{"SELECT payload FROM attempts WHERE tenant_id = $1 AND attempt_id = $2", []any{tenantID, attemptID}, &v.Attempt},
 		{"SELECT payload FROM quota_reservations WHERE tenant_id=$1 AND quota_reservation_id=$2", []any{tenantID, v.Job.ReservationID}, &v.Reservation},
 		{"SELECT payload FROM artifact_manifests WHERE tenant_id=$1 AND artifact_manifest_id=$2", []any{tenantID, v.Job.InputManifestID}, &v.InputManifest},
 	} {

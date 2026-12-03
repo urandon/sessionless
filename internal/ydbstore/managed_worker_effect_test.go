@@ -176,7 +176,7 @@ func assertManagedWorkerEffectFenced(t *testing.T, f *managedHoldSQLFixture, sto
 				t.Fatalf("managed first effect did not use the exact original deadline/fence: status=%q err=%v", got.Status, err)
 			}
 			if mode == "register_original_allocation" {
-				assertManagedAllocationRegistered(t, f, store, issuer, got.Grant.Clone())
+				assertManagedAllocationRegistered(t, t.Context(), f, store, issuer, got.Grant.Clone())
 				return
 			}
 			if mode == "burn_write_failure" {
@@ -259,7 +259,7 @@ func (s *managedWorkerSupervisorFixture) ObserveManagedAllocation(ctx context.Co
 	return p, nil
 }
 
-func assertManagedAllocationRegistered(t *testing.T, sql *managedHoldSQLFixture, store *Store, issuer *serverlessharness.CapabilityIssuer,
+func assertManagedAllocationRegistered(t *testing.T, ctx context.Context, sql *managedHoldSQLFixture, store *Store, issuer *serverlessharness.CapabilityIssuer,
 	grant ports.AttemptEffectOwnershipGrantV1,
 ) {
 	t.Helper()
@@ -274,7 +274,7 @@ func assertManagedAllocationRegistered(t *testing.T, sql *managedHoldSQLFixture,
 	store.ownedAllocationPublicationVerifier = bridge
 	t.Cleanup(func() { store.ownedAllocationPublicationVerifier = previous })
 	before := sql.writes
-	p, err := bridge.PrepareAllocationPublication(t.Context(), grant)
+	p, err := bridge.PrepareAllocationPublication(ctx, grant)
 	if err != nil || fake.calls != 1 || sql.writes != before+2 {
 		t.Fatalf("managed preparation did not confirm the original accounting and burn: err=%v observations=%d writes=%d", err, fake.calls, sql.writes-before)
 	}
@@ -282,12 +282,12 @@ func assertManagedAllocationRegistered(t *testing.T, sql *managedHoldSQLFixture,
 	missing := principal
 	missing.row = nil
 	sql.authorityReads[ownedAdmissionPrincipalSQL] = missing
-	denied, denyErr := store.publishBoundedOwnedAllocation(t.Context(), p)
+	denied, denyErr := store.publishBoundedOwnedAllocation(ctx, p)
 	sql.authorityReads[ownedAdmissionPrincipalSQL] = principal
 	if !errors.Is(denyErr, domain.ErrMembershipDenied) || denied.Digest != "" || sql.writes != before+2 {
 		t.Fatalf("authentic observation bypassed the current membership join: err=%v writes=%d", denyErr, sql.writes-before)
 	}
-	call, cancel := ownedAuthorityCallContext(t.Context())
+	call, cancel := ownedAuthorityCallContext(ctx)
 	defer cancel()
 	got, err := store.publishBoundedOwnedAllocation(call, p)
 	budget := call.Value(ownedAuthorityCallContextKey{}).(*ownedAuthorityBudget)
@@ -298,7 +298,7 @@ func assertManagedAllocationRegistered(t *testing.T, sql *managedHoldSQLFixture,
 	}
 	// Recover the actual original without re-observing the environment or reopening authority.
 	_ = bridge.Close()
-	replay, err := store.publishBoundedOwnedAllocation(t.Context(), p)
+	replay, err := store.publishBoundedOwnedAllocation(ctx, p)
 	if err != nil || !replay.Replayed || replay.Digest != got.Digest || !reflect.DeepEqual(replay.Original, got.Original) ||
 		fake.calls != 1 || sql.writes != before+3 {
 		t.Fatalf("managed history was replaced or re-observed: err=%v observations=%d writes=%d", err, fake.calls, sql.writes-before)

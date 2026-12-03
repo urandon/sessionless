@@ -46,7 +46,10 @@ type Config struct {
 	ExecutionPreparer       serverlessharness.ExecutionPreparerV1
 	// LocalOwnedSession explicitly selects the original, single-invocation
 	// local V2 owner. It is mutually exclusive with the managed V1 drivers.
-	LocalOwnedSession      *providerloopsession.LocalV1
+	LocalOwnedSession *providerloopsession.LocalV1
+	// ManagedOwnedRunner selects a dedicated capacity-backed delivery worker.
+	// It requires the original Store and excludes legacy credentials/drivers.
+	ManagedOwnedRunner     ports.ManagedOwnedWorkerRunnerV2
 	PhysicalClaimGenerator PhysicalClaimGenerator
 	ScratchRemoveAll       func(string) error
 	OpsSignals             opssignal.Sink
@@ -86,6 +89,7 @@ type Manager struct {
 	credentials ports.CredentialLifecycle
 	effects     ports.AttemptEffectStoreV1
 	preparer    serverlessharness.ExecutionPreparerV1
+	managed     ports.ManagedWorkerDeliveryStoreV2
 }
 
 func New(
@@ -143,14 +147,27 @@ func New(
 	if err := domain.ValidateOpaqueID("worker.worker_id", config.WorkerID); err != nil {
 		return nil, err
 	}
-	root, err := validateScratchRoot(config.ScratchRoot)
-	if err != nil {
-		return nil, err
-	}
-	config.ScratchRoot = root
-	if clock == nil || queue == nil || state == nil || blobs == nil ||
-		config.DeliveryWakePublisher == nil || config.ProjectionWakePublisher == nil {
+	if clock == nil || queue == nil || state == nil || config.ProjectionWakePublisher == nil {
 		return nil, fmt.Errorf("worker dependencies must not be nil")
+	}
+	var managed ports.ManagedWorkerDeliveryStoreV2
+	if config.ManagedOwnedRunner != nil {
+		var ok bool
+		managed, ok = state.(ports.ManagedWorkerDeliveryStoreV2)
+		if !ok || nilLocalRuntimeDependency(managed) || nilLocalRuntimeDependency(config.ManagedOwnedRunner) ||
+			config.LocalOwnedSession != nil || harness != nil || config.ExecutionPreparer != nil ||
+			config.CredentialMode != CredentialDisabled || config.CredentialLifecycle != nil {
+			return nil, errors.New("managed owned worker requires its own delivery store and no legacy driver or credentials")
+		}
+	} else {
+		if blobs == nil || config.DeliveryWakePublisher == nil {
+			return nil, fmt.Errorf("worker dependencies must not be nil")
+		}
+		root, err := validateScratchRoot(config.ScratchRoot)
+		if err != nil {
+			return nil, err
+		}
+		config.ScratchRoot = root
 	}
 	if config.LocalOwnedSession != nil {
 		original, err := config.LocalOwnedSession.WorkerState()
@@ -158,11 +175,11 @@ func New(
 			config.CredentialMode != CredentialDisabled || config.CredentialLifecycle != nil {
 			return nil, errors.New("local worker requires its original session state and no managed V1 driver or credentials")
 		}
-	} else if harness == nil || config.ExecutionPreparer == nil {
+	} else if managed == nil && (harness == nil || config.ExecutionPreparer == nil) {
 		return nil, errors.New("managed worker dependencies must not be nil")
 	}
 	effects, ok := state.(ports.AttemptEffectStoreV1)
-	if !ok {
+	if !ok && managed == nil {
 		return nil, errors.New("worker state store must reserve provider effects")
 	}
 	if config.PhysicalClaimGenerator == nil {
@@ -173,7 +190,7 @@ func New(
 	}
 	return &Manager{
 		config: config, clock: clock, queue: queue, state: state,
-		blobs: blobs, harness: harness, credentials: config.CredentialLifecycle, effects: effects, preparer: config.ExecutionPreparer,
+		blobs: blobs, harness: harness, credentials: config.CredentialLifecycle, effects: effects, preparer: config.ExecutionPreparer, managed: managed,
 	}, nil
 }
 
@@ -189,6 +206,9 @@ func (manager *Manager) RunOnce(ctx context.Context) (Outcome, error) {
 	if err := runID.Validate(); err != nil {
 		return manager.deadLetter(ctx, message, "invalid_run_id")
 	}
+	if manager.managed != nil {
+		return manager.runManagedOwnedDeliveryV2(ctx, message)
+	}
 	loaded, found, err := manager.state.LoadWorkerJob(
 		ctx, message.Envelope.TenantID, runID,
 	)
@@ -197,6 +217,9 @@ func (manager *Manager) RunOnce(ctx context.Context) (Outcome, error) {
 	}
 	if !found {
 		return manager.deadLetter(ctx, message, "worker_job_not_found")
+	}
+	if loaded.Run.ManagedCapacityAssociation != nil || loaded.Job.ManagedCapacityAssociation != nil || loaded.Job.ManagedDispatchOutboxID != "" {
+		return manager.retry(ctx, message, domain.ErrMembershipDenied)
 	}
 	if loaded.Run.Status.Terminal() {
 		manager.observeManagedReadback(ctx, loaded, message.Envelope.TenantID, runID, loaded.Job.AttemptID, true, nil)

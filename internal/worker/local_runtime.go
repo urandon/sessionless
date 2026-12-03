@@ -56,7 +56,7 @@ func nilLocalRuntimeDependency(value any) bool {
 func NewLocalRuntime(c LocalRuntimeConfig, clock ports.Clock) (*LocalRuntime, error) {
 	if c.Source == nil || c.DB == nil || nilLocalRuntimeDependency(c.Blobs) || nilLocalRuntimeDependency(clock) ||
 		c.SearchCredentials != nil && c.SearchCredentials.ValidateConstructor() != nil ||
-		c.Worker.LocalOwnedSession != nil || c.Worker.ExecutionPreparer != nil || c.Worker.CredentialMode != CredentialDisabled || c.Worker.CredentialLifecycle != nil {
+		c.Worker.LocalOwnedSession != nil || c.Worker.ManagedOwnedRunner != nil || c.Worker.ExecutionPreparer != nil || c.Worker.CredentialMode != CredentialDisabled || c.Worker.CredentialLifecycle != nil {
 		return nil, ErrLocalRuntime
 	}
 	if c.WebIdentityReadsV2 != nil && c.WebIdentityReadsV2.Validate() != nil {

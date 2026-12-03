@@ -816,6 +816,9 @@ func loadWorkerTerminalState(
 // absence keeps its delivered history semantics, but a present row in either
 // arm must match the full original reservation.
 func readWorkerQuotaReservationStorageV1(ctx context.Context, tx *stateTx, run domain.Run, id domain.QuotaReservationID) (domain.QuotaReservation, bool, error) {
+	if run.ManagedCapacityAssociation != nil {
+		return domain.QuotaReservation{}, false, domain.ErrMembershipDenied // Managed expiry/hold join is not enabled.
+	}
 	reservation, found, err := readQuotaReservationStorageV1(ctx, tx, run, id)
 	if err != nil || !found {
 		return reservation, found, err

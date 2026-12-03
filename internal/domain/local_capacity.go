@@ -134,7 +134,16 @@ func (a LocalCapacityAssociationV1) CapacityKey() (string, error) {
 	return "local-v1/" + digest, nil
 }
 
-func validateCapacityIdentity(tenant TenantID, subscription SubscriptionConnectionID, local *LocalCapacityAssociationV1) error {
+func validateCapacityIdentity(tenant TenantID, subscription SubscriptionConnectionID, local *LocalCapacityAssociationV1, managed *ManagedCapacityAssociationV1) error {
+	if managed != nil {
+		if subscription != "" || local != nil {
+			return ValidationError{Field: "capacity_identity", Reason: "managed, local and subscription identities are mutually exclusive"}
+		}
+		if err := managed.Validate(); err != nil {
+			return err
+		}
+		return EnsureSameTenant(tenant, managed.TenantID)
+	}
 	if local == nil {
 		return subscription.Validate()
 	}

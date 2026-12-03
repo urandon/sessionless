@@ -44,6 +44,26 @@ the explicit arm. Applying the nullable columns alone does not establish runtime
 compatibility. The separately authorized migration/drain prerequisites are in
 the [migration notes](../../migrations/ydb/README.md#configured-local-capacity-extension).
 
+### Managed capacity projections (not enabled)
+
+The [managed admission contract](../design/managed-execution-admission.md)
+adds a distinct resource association to the existing Run, dispatch,
+worker job, scheduler slot, reservation and usage projections. It does not
+change retention or create a new table. The canonical reservation reader
+requires the exact arm of the original Run; absent, null, foreign or mixed
+resource arms do not fall back to subscription identity.
+
+Forward files [00135](../../migrations/ydb/00135_add_scheduler_slot_managed_capacity.sql)
+and [00136](../../migrations/ydb/00136_add_quota_expiry_managed_capacity.sql)
+add a separate nullable pair to the existing slot and expiry indexes.
+The physical codec verifies the `managed-v1/<sha256>` address from the
+exact association and keeps the configured-local pair NULL for managed.
+The private storage path checks and mutates the canonical hold, its expiry
+row and the exact slot in one bounded callback, with read-only exact replay.
+It is not composed into serving admission, worker or expiry paths. Applying
+columns or decoding a projection cannot authorize execution. Existing rows,
+table counts, retention, defaults and keys are unchanged.
+
 ### Authentication V2 source extension (not applied schema)
 
 The [dual-provider account-linking design](../design/dual-provider-account-linking.md)

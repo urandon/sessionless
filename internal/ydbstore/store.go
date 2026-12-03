@@ -313,6 +313,11 @@ func (tx *stateTx) FindRunByIdempotencyKey(
 }
 
 func (tx *stateTx) PutRun(ctx context.Context, run domain.Run) error {
+	// The managed projection is readable but not writable through the
+	// legacy transactions. Its dedicated bounded admission is not composed.
+	if run.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	if err := tx.validateTenant(run.TenantID); err != nil {
 		return err
 	}
@@ -360,6 +365,7 @@ func (tx *stateTx) PutRun(ctx context.Context, run domain.Run) error {
 		stored.TriggerEventID != run.TriggerEventID ||
 		stored.SubscriptionConnectionID != run.SubscriptionConnectionID ||
 		!equalLocalCapacityV1(stored.LocalCapacityAssociation, run.LocalCapacityAssociation) ||
+		stored.ManagedCapacityAssociation != nil ||
 		stored.IdempotencyKey != run.IdempotencyKey ||
 		!stored.CreatedAt.Equal(run.CreatedAt)) {
 		return domain.ValidationError{Field: "run", Reason: "immutable identity fields cannot change"}
@@ -460,9 +466,25 @@ func (tx *stateTx) PutAttempt(ctx context.Context, attempt domain.Attempt) error
 }
 
 func (tx *stateTx) PutLease(ctx context.Context, lease domain.Lease) error {
-	attempt, run, err := tx.owningAttempt(ctx, lease.TenantID, lease.RunID, lease.AttemptID)
+	run, err := tx.owningRun(ctx, lease.TenantID, lease.RunID)
 	if err != nil {
 		return err
+	}
+	return tx.putLeaseForWritableRun(ctx, run, lease)
+}
+
+// The caller passes the same-callback result of owningRun. Lease claims
+// join it before any head replay or expiry mutation.
+func (tx *stateTx) putLeaseForWritableRun(ctx context.Context, run domain.Run, lease domain.Lease) error {
+	if run.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
+	attempt, found, err := tx.GetAttempt(ctx, lease.AttemptID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("attempt %q not found in tenant %q", lease.AttemptID, tx.tenantID)
 	}
 	if err := lease.ValidateForAttempt(run, attempt); err != nil {
 		return err
@@ -556,6 +578,9 @@ func (tx *stateTx) PutQuotaReservation(
 	ctx context.Context,
 	reservation domain.QuotaReservation,
 ) error {
+	if reservation.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	run, err := tx.owningRun(ctx, reservation.TenantID, reservation.RunID)
 	if err != nil {
 		return err
@@ -654,6 +679,9 @@ func (tx *stateTx) AppendUsageObservation(
 	ctx context.Context,
 	observation domain.UsageObservation,
 ) error {
+	if observation.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	attempt, run, err := tx.owningAttempt(
 		ctx, observation.TenantID, observation.RunID, observation.AttemptID,
 	)
@@ -722,6 +750,9 @@ func (tx *stateTx) PutArtifactManifest(
 }
 
 func (tx *stateTx) PutWorkerJob(ctx context.Context, job domain.WorkerJob) error {
+	if job.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	run, err := tx.owningRun(ctx, job.TenantID, job.RunID)
 	if err != nil {
 		return err
@@ -790,6 +821,9 @@ func (tx *stateTx) PutDispatchOutbox(
 	ctx context.Context,
 	outbox domain.DispatchOutbox,
 ) error {
+	if outbox.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	attempt, run, err := tx.owningAttempt(ctx, outbox.TenantID, outbox.RunID, outbox.AttemptID)
 	if err != nil {
 		return err
@@ -959,6 +993,9 @@ func (tx *stateTx) owningRun(
 	}
 	if !found {
 		return domain.Run{}, fmt.Errorf("run %q not found in tenant %q", runID, tx.tenantID)
+	}
+	if run.ManagedCapacityAssociation != nil {
+		return domain.Run{}, domain.ErrMembershipDenied
 	}
 	if err := ensureSessionWritableTx(ctx, tx, run.SessionID); err != nil {
 		return domain.Run{}, err

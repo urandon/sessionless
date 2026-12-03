@@ -4,6 +4,8 @@ package queuecontract
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -39,6 +41,13 @@ type Envelope struct {
 	TenantID   domain.TenantID  `json:"tenant_id"`
 	SubjectID  string           `json:"subject_id"`
 	EnqueuedAt time.Time        `json:"enqueued_at"`
+}
+
+// DispatchMessageID is the stable transport identity shared by producer and
+// consumer. This does not authorize the job or prove publication by itself.
+func DispatchMessageID(outboxID domain.DispatchOutboxID) domain.MessageID {
+	sum := sha256.Sum256([]byte(outboxID))
+	return domain.MessageID("msg-" + hex.EncodeToString(sum[:16]))
 }
 
 func (envelope Envelope) Validate() error {

@@ -9,24 +9,28 @@ import (
 // WorkerJob is the durable, point-addressable materialization contract for one
 // admitted run. Queue messages carry only its tenant/run routing identity.
 type WorkerJob struct {
-	TenantID                 TenantID                    `json:"tenant_id"`
-	RunID                    RunID                       `json:"run_id"`
-	SessionID                SessionID                   `json:"session_id"`
-	TriggerEventID           SessionEventID              `json:"trigger_event_id"`
-	AttemptID                AttemptID                   `json:"attempt_id"`
-	ReservationID            QuotaReservationID          `json:"reservation_id"`
-	InputManifestID          ArtifactManifestID          `json:"input_manifest_id"`
-	ContextSnapshot          BlobRef                     `json:"context_snapshot"`
-	ContextWindow            *SessionContextWindow       `json:"context_window,omitempty"`
-	WorkspaceSnapshot        *BlobRef                    `json:"workspace_snapshot,omitempty"`
-	SkillBundle              *BlobRef                    `json:"skill_bundle,omitempty"`
-	AllowedMCPServers        []string                    `json:"allowed_mcp_servers,omitempty"`
-	CredentialOwnerUserID    UserID                      `json:"credential_owner_user_id,omitempty"`
-	ExecutionPlacementV2     ExecutionPlacementV2        `json:"execution_placement"`
-	HarnessBinding           HarnessBindingV2            `json:"harness_binding"`
-	SubstrateBinding         *SubstrateBindingV1         `json:"substrate_binding,omitempty"`
-	AdmissionCostCeiling     *AdmissionCostCeilingV2     `json:"admission_cost_ceiling,omitempty"`
-	LocalCapacityAssociation *LocalCapacityAssociationV1 `json:"local_capacity_association,omitempty"`
+	TenantID                   TenantID                      `json:"tenant_id"`
+	RunID                      RunID                         `json:"run_id"`
+	SessionID                  SessionID                     `json:"session_id"`
+	TriggerEventID             SessionEventID                `json:"trigger_event_id"`
+	AttemptID                  AttemptID                     `json:"attempt_id"`
+	ReservationID              QuotaReservationID            `json:"reservation_id"`
+	InputManifestID            ArtifactManifestID            `json:"input_manifest_id"`
+	ContextSnapshot            BlobRef                       `json:"context_snapshot"`
+	ContextWindow              *SessionContextWindow         `json:"context_window,omitempty"`
+	WorkspaceSnapshot          *BlobRef                      `json:"workspace_snapshot,omitempty"`
+	SkillBundle                *BlobRef                      `json:"skill_bundle,omitempty"`
+	AllowedMCPServers          []string                      `json:"allowed_mcp_servers,omitempty"`
+	CredentialOwnerUserID      UserID                        `json:"credential_owner_user_id,omitempty"`
+	ExecutionPlacementV2       ExecutionPlacementV2          `json:"execution_placement"`
+	HarnessBinding             HarnessBindingV2              `json:"harness_binding"`
+	SubstrateBinding           *SubstrateBindingV1           `json:"substrate_binding,omitempty"`
+	AdmissionCostCeiling       *AdmissionCostCeilingV2       `json:"admission_cost_ceiling,omitempty"`
+	LocalCapacityAssociation   *LocalCapacityAssociationV1   `json:"local_capacity_association,omitempty"`
+	ManagedCapacityAssociation *ManagedCapacityAssociationV1 `json:"managed_capacity_association,omitempty"`
+	// This immutable locator lets the managed consumer point-verify publication
+	// of the exact admitted outbox before taking any lease. It is not a receipt.
+	ManagedDispatchOutboxID DispatchOutboxID `json:"managed_dispatch_outbox_id,omitempty"`
 	// Original strict ingress bytes; missing final admission is NEVER recovered
 	// from this historical job projection.
 	OwnedExecutionSourceRecord string               `json:"owned_execution_source_record,omitempty"`
@@ -40,6 +44,7 @@ type WorkerJob struct {
 }
 
 func (job WorkerJob) Clone() WorkerJob {
+	job.ManagedCapacityAssociation = cloneManagedCapacity(job.ManagedCapacityAssociation)
 	if job.LocalCapacityAssociation != nil {
 		value := *job.LocalCapacityAssociation
 		job.LocalCapacityAssociation = &value
@@ -94,6 +99,13 @@ func (job WorkerJob) ValidateForRun(run Run) error {
 	if err := job.ReservationID.Validate(); err != nil {
 		return err
 	}
+	if job.ManagedCapacityAssociation != nil {
+		if err := job.ManagedDispatchOutboxID.Validate(); err != nil {
+			return err
+		}
+	} else if job.ManagedDispatchOutboxID != "" {
+		return ValidationError{Field: "worker_job.managed_dispatch_outbox_id", Reason: "requires the managed capacity arm"}
+	}
 	if err := job.InputManifestID.Validate(); err != nil {
 		return err
 	}
@@ -145,13 +157,9 @@ func (job WorkerJob) ValidateForRun(run Run) error {
 	if err := job.HarnessBinding.ValidateAdmissionCostCeiling(job.AdmissionCostCeiling); err != nil {
 		return err
 	}
-	if err := ValidateOwnedExecutionSourceRecord(job.OwnedExecutionSourceRecord,
+	if err := validateExecutionCapacityProjection(run, job.LocalCapacityAssociation, job.ManagedCapacityAssociation, job.OwnedExecutionSourceRecord,
 		AttemptExecutionSourceScopeV1{TenantID: job.TenantID, SessionID: run.SessionID, OwnerUserID: job.CredentialOwnerUserID, RunID: job.RunID, AttemptID: job.AttemptID},
 		job.ExecutionPlacementV2, job.HarnessBinding, job.SubstrateBinding, job.AdmissionCostCeiling); err != nil {
-		return err
-	}
-	if err := validateLocalCapacityProjection(run, job.LocalCapacityAssociation, job.CredentialOwnerUserID,
-		job.ExecutionPlacementV2, job.HarnessBinding, job.SubstrateBinding, job.AdmissionCostCeiling, job.OwnedExecutionSourceRecord); err != nil {
 		return err
 	}
 	if err := job.Limits.Validate(); err != nil {

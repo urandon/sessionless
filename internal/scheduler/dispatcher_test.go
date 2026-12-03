@@ -187,7 +187,7 @@ func TestDispatcherPublishesOnlyAdmittedRunsAndExpiresReservations(t *testing.T)
 		t.Fatal(err)
 	}
 	if message.Envelope.SubjectID != string(admitted.RunID) ||
-		message.Envelope.MessageID != stableMessageID(admitted.OutboxID) {
+		message.Envelope.MessageID != queuecontract.DispatchMessageID(admitted.OutboxID) {
 		t.Fatalf("envelope = %#v", message.Envelope)
 	}
 	if len(store.acked) != 1 || store.acked[0] != admitted.OutboxID {

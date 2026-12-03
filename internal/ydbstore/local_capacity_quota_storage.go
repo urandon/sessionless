@@ -68,24 +68,31 @@ func readQuotaReservationStorageV1(ctx context.Context, tx *stateTx, run domain.
 	}
 	for key := range members {
 		switch key {
-		case "id", "tenant_id", "run_id", "subscription_connection_id", "local_capacity_association", "status", "capacity_units", "held_at", "expires_at", "updated_at":
+		case "id", "tenant_id", "run_id", "subscription_connection_id", "local_capacity_association", "managed_capacity_association", "status", "capacity_units", "held_at", "expires_at", "updated_at":
 		default:
 			return deny()
 		}
 	}
 	// Presence selects the original closed arm. Typed decoding alone erases a
-	// forbidden null local field or null/empty subscription field; those are
+	// forbidden null resource field or null/empty subscription field; those are
 	// not alternate producer forms even though JSONDocument may reorder keys.
 	local, hasLocal := members["local_capacity_association"]
+	managed, hasManaged := members["managed_capacity_association"]
 	subscriptionMember, hasSubscription := members["subscription_connection_id"]
-	if run.LocalCapacityAssociation != nil {
-		local = bytes.TrimSpace(local)
-		if hasSubscription || !hasLocal || len(local) == 0 || local[0] != '{' {
+	switch {
+	case run.ManagedCapacityAssociation != nil:
+		managed = bytes.TrimSpace(managed)
+		if hasSubscription || hasLocal || !hasManaged || len(managed) == 0 || managed[0] != '{' {
 			return deny()
 		}
-	} else {
+	case run.LocalCapacityAssociation != nil:
+		local = bytes.TrimSpace(local)
+		if hasSubscription || hasManaged || !hasLocal || len(local) == 0 || local[0] != '{' {
+			return deny()
+		}
+	default:
 		subscriptionMember = bytes.TrimSpace(subscriptionMember)
-		if hasLocal || !hasSubscription || len(subscriptionMember) == 0 || subscriptionMember[0] != '"' {
+		if hasLocal || hasManaged || !hasSubscription || len(subscriptionMember) == 0 || subscriptionMember[0] != '"' {
 			return deny()
 		}
 	}

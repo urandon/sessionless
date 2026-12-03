@@ -56,13 +56,18 @@ func bindOwnedSpendingSource(t testing.TB, v *domain.AttemptSpendingAuthorizatio
 
 func ownedSpendingFixture(t testing.TB, p domain.OwnedAgentProfileCurrentV1, kind domain.AttemptSpendingComponentKindV1) domain.AttemptSpendingAuthorizationCurrentV1 {
 	t.Helper()
+	return ownedSpendingFixtureForSource(t, p, kind, domain.AttemptSpendingFixtureSourceV1)
+}
+
+func ownedSpendingFixtureForSource(t testing.TB, p domain.OwnedAgentProfileCurrentV1, kind domain.AttemptSpendingComponentKindV1, sourceKind string) domain.AttemptSpendingAuthorizationCurrentV1 {
+	t.Helper()
 	digest, err := p.Digest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	v := domain.AttemptSpendingAuthorizationCurrentV1{
 		Version: 1, Locator: domain.AttemptSpendingAuthorizationLocatorV1{TenantID: p.Locator.TenantID, AttemptID: "attempt-189", ComponentKind: kind, BillingOwnerUserID: p.BillingOwnerUserID}, RunID: "run-189", SessionID: "session-189", OwnerUserID: p.Locator.OwnerUserID,
-		SourceKind: domain.AttemptSpendingFixtureSourceV1, SourceInstallationID: p.InstallationID, SourceInstallationRevision: p.InstallationRevision, SourceProfile: domain.OwnedAgentProfileReferenceV1{Locator: p.Locator, RevocationGeneration: p.RevocationGeneration, Digest: digest},
+		SourceKind: sourceKind, SourceInstallationID: p.InstallationID, SourceInstallationRevision: p.InstallationRevision, SourceProfile: domain.OwnedAgentProfileReferenceV1{Locator: p.Locator, RevocationGeneration: p.RevocationGeneration, Digest: digest},
 		ResourceID: p.Resource.ResourceID, ResourceRevision: p.Resource.Revision, ResourceGeneration: p.Resource.CredentialGeneration, ProfileID: string(p.Locator.Profile), ProfileRevision: p.ProfileRevision, ScopedGrantDigest: p.EffectivePolicyDigest, Currency: p.CostCeiling.Currency, PriceRevision: p.CostCeiling.PriceRevision, PriceEvidenceDigest: p.ProviderPriceDigest, TermsEvidenceDigest: p.ProviderTermsDigest, PriceState: domain.ExternalServicePriceKnownFreeV1, MaxAmountMicrounits: new(uint64), RevocationGeneration: 1, State: domain.OwnedAgentCurrentActiveV1, Window: p.Window, UpdatedAt: p.UpdatedAt, MutationID: "publish-original-attempt",
 	}
 	switch kind {

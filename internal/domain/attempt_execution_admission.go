@@ -49,6 +49,7 @@ type AttemptExecutionSourceV1 struct {
 	MaxTotalAmountMicrounits   uint64                        `json:"max_total_amount_microunits"`
 	IssuedAt                   time.Time                     `json:"issued_at"`
 	ExpiresAt                  time.Time                     `json:"expires_at"`
+	ManagedFundingReceipt      string                        `json:"managed_funding_receipt,omitempty"`
 }
 
 func (v AttemptExecutionSourceV1) Clone() AttemptExecutionSourceV1 {
@@ -76,12 +77,20 @@ func (v AttemptExecutionSourceV1) Validate() error {
 		return admissionError("spending", "requires exactly the actual ordered allocations selected by the sealed profile")
 	}
 	var total uint64
+	if v.ManagedFundingReceipt != "" &&
+		(!isManagedCapacityResourceV1(v.Profile.Locator.ResourceKind) ||
+			ValidateOpaqueID("attempt_execution_source.managed_funding_receipt", v.ManagedFundingReceipt) != nil) {
+		return admissionError("managed_funding_receipt", "requires the managed API or router account arm")
+	}
 	for i, s := range v.Spending {
 		if s.ValidateAt(v.IssuedAt) != nil || s.Locator.ComponentKind != kinds[i] || s.Locator.TenantID != v.Scope.TenantID ||
 			s.Locator.AttemptID != v.Scope.AttemptID || s.RunID != v.Scope.RunID || s.SessionID != v.Scope.SessionID || s.OwnerUserID != v.Scope.OwnerUserID ||
 			s.SourceProfile != v.Profile || s.Locator.BillingOwnerUserID != v.Spending[0].Locator.BillingOwnerUserID || s.Currency != v.Currency ||
 			v.ExpiresAt.After(s.Window.ExpiresAt) || s.MaxAmountMicrounits == nil {
 			return admissionError("spending", "requires exactly four ordered original same-scope/profile/payer known allocations")
+		}
+		if v.ManagedFundingReceipt != "" && s.SourceKind != AttemptSpendingManagedSourceV1 {
+			return admissionError("managed_funding_receipt", "cannot authenticate local or fixture spending")
 		}
 		if *s.MaxAmountMicrounits > ^uint64(0)-total {
 			return admissionError("total", "component authorization sum must not overflow")
@@ -298,10 +307,13 @@ func ownedProfileBinding(scope AttemptExecutionSourceScopeV1, profile OwnedAgent
 		CapabilityEvidenceDigest: profile.CapabilityEvidenceDigest, PrivacyPolicyDigest: profile.PrivacyPolicyDigest,
 		EffectivePolicyDigest: profile.EffectivePolicyDigest, ExecutionPlacementDigest: string(ld),
 	}
-	if profile.Backend.BackendKind == HarnessBackendDirectOpenAICompatibleV1 && profile.Backend.ProviderContractKind == ProviderContractConfiguredEndpointV1 && profile.Resource.Kind == ProviderResourceLocalEndpointV1 && profile.Substrate.Kind == SubstrateLocalDevelopmentV1 {
+	local := profile.Backend.BackendKind == HarnessBackendDirectOpenAICompatibleV1 && profile.Backend.ProviderContractKind == ProviderContractConfiguredEndpointV1 &&
+		profile.Resource.Kind == ProviderResourceLocalEndpointV1 && profile.Substrate.Kind == SubstrateLocalDevelopmentV1
+	managed := isManagedCapacityBackendV1(profile.Backend) && isManagedCapacityResourceV1(profile.Resource.Kind) && isManagedCapacitySubstrateV1(profile.Substrate.Kind)
+	if local || managed {
 		// The installed profile's original window already intersects its source,
-		// price and substrate evidence. Preserve that bound; local no-auth does
-		// not inherit the fixture's special absence of provider evidence expiry.
+		// price and substrate evidence. Preserve that bound for non-fixture
+		// sources, including the credentialless configured-local endpoint.
 		expiry := profile.Window.ExpiresAt.UTC()
 		binding.EvidenceExpiresAt = &expiry
 	}
@@ -394,21 +406,26 @@ func DecodeAttemptExecutionAdmissionV1(raw []byte) (AttemptExecutionAdmissionV1,
 // exclude owned source bytes; owned execution requires the one original strict
 // producer record. This is structural correlation, not source authentication.
 func ValidateOwnedExecutionSourceRecord(record string, scope AttemptExecutionSourceScopeV1, placement ExecutionPlacementV2, binding HarnessBindingV2, substrate *SubstrateBindingV1, cost *AdmissionCostCeilingV2) error {
+	_, err := checkedOwnedExecutionSource(record, scope, placement, binding, substrate, cost)
+	return err
+}
+
+func checkedOwnedExecutionSource(record string, scope AttemptExecutionSourceScopeV1, placement ExecutionPlacementV2, binding HarnessBindingV2, substrate *SubstrateBindingV1, cost *AdmissionCostCeilingV2) (AttemptExecutionSourceV1, error) {
 	if binding.Profile != HarnessExecutionOwnedAgentV2 {
 		if record != "" {
-			return ValidationError{Field: "owned_execution_source", Reason: "must be absent for non-owned execution"}
+			return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "must be absent for non-owned execution"}
 		}
-		return nil
+		return AttemptExecutionSourceV1{}, nil
 	}
 	if substrate == nil || cost == nil {
-		return ValidationError{Field: "owned_execution_source", Reason: "requires exact managed execution projection"}
+		return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "requires exact managed execution projection"}
 	}
 	if len(record) > OwnedExecutionSourceProducerMaxBytesV1 {
-		return ValidationError{Field: "owned_execution_source", Reason: "must leave bounded room for its final admission attachment"}
+		return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "must leave bounded room for its final admission attachment"}
 	}
 	source, err := DecodeAttemptExecutionSourceV1([]byte(record))
 	if err != nil || source.Scope != scope || source.ValidateForExecution(placement, binding, *substrate, *cost) != nil {
-		return ValidationError{Field: "owned_execution_source", Reason: "must preserve original canonical scope and execution projection"}
+		return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "must preserve original canonical scope and execution projection"}
 	}
-	return nil
+	return source, nil
 }

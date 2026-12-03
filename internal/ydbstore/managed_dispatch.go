@@ -140,8 +140,15 @@ func finishManagedResourceDispatchV2(ctx context.Context, q *ownedAuthorityQuery
 	if err != nil || !found || manifest.ID != outbox.InputManifestID || manifest.ValidateForRun(run) != nil || manifest.CreatedAt.After(q.at) {
 		return q.budget.deny()
 	}
+	queue, active, countersFound, err := readManagedDispatchCountersV2(ctx, q, run.TenantID)
+	if err != nil {
+		return err
+	}
 	if hasHold {
-		if previousJob.ValidateForRun(run) != nil || !ownedAdmissionMatches(final, source, outbox.OwnedExecutionSourceRecord, hold.original, previousJob) ||
+		// A queued managed job occupies at least one tenant queue unit. Do not
+		// re-publish or repair a partial commit with no queue-counter row/unit.
+		if !countersFound || queue == 0 || previousJob.ValidateForRun(run) != nil ||
+			!ownedAdmissionMatches(final, source, outbox.OwnedExecutionSourceRecord, hold.original, previousJob) ||
 			!managedDispatchContextMatches(outbox.ContextWindow, previousJob.ContextWindow) ||
 			!reflect.DeepEqual(previousJob, managedDispatchWorkerJobV2(run, outbox, request, previousJob.ContextWindow, hold.original.HeldAt)) {
 			return q.budget.deny()
@@ -164,10 +171,6 @@ func finishManagedResourceDispatchV2(ctx context.Context, q *ownedAuthorityQuery
 	if !slotFound {
 		slot = domain.SubscriptionSchedulerSlot{TenantID: run.TenantID, ManagedCapacityAssociation: run.ManagedCapacityAssociation,
 			State: domain.SchedulerReady, UpdatedAt: q.at}
-	}
-	queue, active, countersFound, err := readManagedDispatchCountersV2(ctx, q, run.TenantID)
-	if err != nil {
-		return err
 	}
 	decision, err := scheduler.Evaluate(q.at, request.Limits, request.Workload, scheduler.Snapshot{
 		Slot: slot, ManagedSourceReady: true, QueueDepth: queue, ActiveRuns: active,

@@ -234,7 +234,7 @@ func TestManagedResourceDispatchDeniesPressureOrPartialOriginalWithoutWrites(t *
 }
 
 func TestManagedResourceDispatchRecoversOnlyConfirmedOriginalAfterLostCommitACK(t *testing.T) {
-	for _, mode := range []string{"sdk_retry", "membership_revoked", "unresolved_then_replay"} {
+	for _, mode := range []string{"sdk_retry", "membership_revoked", "unresolved_then_replay", "missing_counters", "zero_queue"} {
 		t.Run(mode, func(t *testing.T) {
 			f, store, request := newManagedDispatchFixture(t)
 			g := f.dispatch
@@ -245,6 +245,12 @@ func TestManagedResourceDispatchRecoversOnlyConfirmedOriginalAfterLostCommitACK(
 			g.firstCommitACK = func() error {
 				ackCalls++
 				initialStatements = f.queries + f.writes
+				switch mode {
+				case "missing_counters":
+					delete(g.rows, "counters")
+				case "zero_queue":
+					g.rows["counters"][0] = int64(0)
+				}
 				original, expiry = cloneLocalInstallationRows(g.rows), cloneLocalInstallationRows(f.expiry)
 				slot, reservation = append([]driver.Value(nil), f.slot...), append([]driver.Value(nil), f.quota...)
 				f.at = f.at.Add(time.Second) // new callback sees a different database clock
@@ -295,8 +301,11 @@ func TestManagedResourceDispatchRecoversOnlyConfirmedOriginalAfterLostCommitACK(
 				}
 			}
 			if f.writes != 11 || len(expiry) != 1 || !reflect.DeepEqual(original, g.rows) || !reflect.DeepEqual(expiry, f.expiry) ||
-				!reflect.DeepEqual(slot, f.slot) || !reflect.DeepEqual(reservation, f.quota) || g.rows["counters"][0] != int64(1) {
+				!reflect.DeepEqual(slot, f.slot) || !reflect.DeepEqual(reservation, f.quota) {
 				t.Fatalf("commit recovery changed durable graph or duplicated capacity: writes=%d expiry-rows=%d", f.writes, len(f.expiry))
+			}
+			if mode != "missing_counters" && mode != "zero_queue" && g.rows["counters"][0] != int64(1) {
+				t.Fatal("original queued unit missing")
 			}
 			var job domain.WorkerJob
 			if err := json.Unmarshal([]byte(g.rows["job"][0].(string)), &job); err != nil || !job.CreatedAt.Equal(originalTime) || job.ReservationID != request.ReservationID {

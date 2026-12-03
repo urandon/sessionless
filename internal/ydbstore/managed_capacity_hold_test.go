@@ -214,7 +214,7 @@ func TestManagedCapacityAtomicHoldAndReleaseReplay(t *testing.T) {
 			}
 			f.at = f.at.Add(time.Second)
 			if status == domain.ReservationExpired {
-				if err := run.Transition(domain.RunFailed, f.at); err != nil {
+				if err := run.Transition(domain.RunQuotaBlocked, f.at); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -251,7 +251,7 @@ func TestManagedCapacityAtomicHoldRollbackAndConflict(t *testing.T) {
 			}
 		})
 	}
-	for _, fault := range []string{"before deadline", "running", "missing expiry", "mixed expiry", "foreign hold", "ready with hold"} {
+	for _, fault := range []string{"before deadline", "running", "quota-blocked without settled expiry", "missing expiry", "mixed expiry", "foreign hold", "ready with hold"} {
 		t.Run(fault, func(t *testing.T) {
 			f, s, hold := newManagedHoldSQLFixture(t)
 			if _, err := exerciseManagedHold(t, s, f.run, hold, domain.ReservationHeld); err != nil {
@@ -264,6 +264,10 @@ func TestManagedCapacityAtomicHoldRollbackAndConflict(t *testing.T) {
 				f.at = hold.ExpiresAt.Add(-time.Microsecond)
 			case "running":
 				if err := run.Transition(domain.RunRunning, f.at); err != nil {
+					t.Fatal(err)
+				}
+			case "quota-blocked without settled expiry":
+				if err := run.Transition(domain.RunQuotaBlocked, f.at); err != nil {
 					t.Fatal(err)
 				}
 			case "missing expiry":

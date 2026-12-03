@@ -214,7 +214,7 @@ func (m managedCapacityHoldV2) release(ctx context.Context, to domain.Reservatio
 	v := m.original
 	switch to {
 	case domain.ReservationExpired:
-		if v.ExpiresAt.After(m.q.at) || (m.run.Status != domain.RunQueued && m.run.Status != domain.RunFailed) {
+		if v.ExpiresAt.After(m.q.at) || (m.run.Status != domain.RunQueued && m.run.Status != domain.RunQuotaBlocked) {
 			return false, domain.ErrMembershipDenied
 		}
 	case domain.ReservationCommitted:
@@ -250,7 +250,7 @@ func (m managedCapacityHoldV2) release(ctx context.Context, to domain.Reservatio
 		return true, nil
 	}
 	if to == domain.ReservationExpired && m.run.Status != domain.RunQueued {
-		return false, domain.ErrMembershipDenied // A failed Run can only replay its already committed expiry.
+		return false, domain.ErrMembershipDenied // A quota-blocked Run can only replay its already committed expiry.
 	}
 	if !slotFound || !m.slotOwnsHold(slot) || !expiryFound || previous.Status != domain.ReservationHeld ||
 		!previous.UpdatedAt.Equal(v.UpdatedAt) || previous.Transition(to, m.q.at) != nil {

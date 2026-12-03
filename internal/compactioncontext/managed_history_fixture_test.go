@@ -55,7 +55,6 @@ func checkManagedHistoryFixtureFreshRun(t *testing.T, file string, pixel color.N
 	records := []sessioncontext.EventPayload{firstRecord, assistant, notice, trigger}
 	capture := func(records []sessioncontext.EventPayload, attempt domain.AttemptID) (*compactioncontext.ManagedOriginalsV1, *compactioncontext.ViewV1, compactioncontext.ManagedMediaFixtureRequestV1) {
 		t.Helper()
-		view := build(t, records)
 		latest := records[len(records)-1].Event
 		j := job
 		j.RunID, j.AttemptID, j.TriggerEventID = *latest.RunID, attempt, latest.ID
@@ -65,7 +64,19 @@ func checkManagedHistoryFixtureFreshRun(t *testing.T, file string, pixel color.N
 		policy.RunID, policy.AttemptID = j.RunID, attempt
 		j.HarnessBinding.AgentLoopPolicy = &policy
 		ctx, _ := managedMediaContext(t)
-		got, err := view.CaptureManagedOriginalsV1(ctx, j, managedMediaBudget(), func(_ context.Context, tenant domain.TenantID, ref domain.BlobRef) (io.ReadCloser, error) {
+		input := domain.SessionContextInput{TenantID: j.TenantID, SessionID: j.SessionID}
+		for _, record := range records {
+			input.Events = append(input.Events, record.Event)
+		}
+		read := func(_ context.Context, ref domain.BlobRef, cap uint64) ([]byte, error) {
+			for _, record := range records {
+				if record.Event.Payload == ref && uint64(len(record.Payload)) == cap {
+					return bytes.Clone(record.Payload), nil
+				}
+			}
+			return nil, errors.New("unexpected canonical source")
+		}
+		view, got, err := compactioncontext.CaptureManagedCanonicalInputV1(ctx, j, input, managedMediaBudget(), read, func(_ context.Context, tenant domain.TenantID, ref domain.BlobRef) (io.ReadCloser, error) {
 			switch {
 			case tenant == j.TenantID && ref == refs[0].Blob:
 				return io.NopCloser(bytes.NewBufferString(file)), nil
@@ -78,6 +89,7 @@ func checkManagedHistoryFixtureFreshRun(t *testing.T, file string, pixel color.N
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(view.Clear)
 		t.Cleanup(got.Release)
 		req := request
 		req.Scope.RunID, req.Scope.AttemptID = j.RunID, j.AttemptID

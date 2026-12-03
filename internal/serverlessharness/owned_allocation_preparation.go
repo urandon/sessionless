@@ -20,6 +20,7 @@ type BoundedOwnedAllocationPreparationV1 struct {
 	preparation *BoundedOwnedAttemptPreparationV1
 	driver      *InProcessExecutionSubstrateV1
 	local       *localExecutionAllocationV1
+	managed     *managedExecutionAllocationV1
 }
 
 func NewBoundedOwnedAllocationPreparationV1(issuer *CapabilityIssuer, backend domain.HarnessBackendDescriptorV1,
@@ -39,7 +40,7 @@ func NewBoundedOwnedAllocationPreparationV1(issuer *CapabilityIssuer, backend do
 // never dispatched. Lost publication ACK must retry/read this SAME intent (or
 // use historical DB readback after restart), NEVER call preparation again.
 func (bridge *BoundedOwnedAllocationPreparationV1) PrepareAllocationPublication(ctx context.Context, grant ports.AttemptEffectOwnershipGrantV1) (ports.OwnedAllocationPublicationV2, error) {
-	if bridge == nil || bridge.preparation == nil || (bridge.driver == nil && bridge.local == nil) {
+	if bridge == nil || bridge.preparation == nil || (bridge.driver == nil && bridge.local == nil && bridge.managed == nil) {
 		return ports.OwnedAllocationPublicationV2{}, ErrInvalidPreparedInvocation
 	}
 	prepared, err := bridge.preparation.Prepare(ctx, grant.Clone())
@@ -47,37 +48,34 @@ func (bridge *BoundedOwnedAllocationPreparationV1) PrepareAllocationPublication(
 		return ports.OwnedAllocationPublicationV2{}, err
 	}
 	var allocationID string
+	observedAt := prepared.issuedAt
 	if bridge.local != nil {
 		allocationID, err = bridge.local.identity(prepared.Authority(), prepared.Allocation())
 		if err == nil {
 			err = bridge.local.retainCapability(prepared)
 		}
+	} else if bridge.managed != nil {
+		allocationID, observedAt, err = bridge.managed.identity(prepared.Authority(), prepared.Reservation(), prepared.Allocation(), prepared.issuedAt, prepared.ExecuteDeadline())
 	} else {
 		var observed domain.SubstrateOperationObservationV1
 		observed, err = bridge.driver.observation(prepared.Authority(), domain.SubstrateOperationObservedV1)
 		allocationID = observed.PhysicalInvocationID
 	}
 	if err != nil || ctx.Err() != nil || bridge.preparation.issuer.Validate(prepared) != nil {
-		if bridge.local != nil {
-			bridge.local.close()
-		}
+		_ = bridge.Close()
 		return ports.OwnedAllocationPublicationV2{}, ErrInvalidPreparedInvocation
 	}
 	p := ports.OwnedAllocationPublicationV2{Authority: prepared.Authority(), Reservation: prepared.Reservation(),
 		Allocation: prepared.Allocation(), PreparedInvocationDigest: string(prepared.Digest()), PreparedInvocationExpiresAt: prepared.ExecuteDeadline(),
-		AllocationID: allocationID, AllocationGeneration: 1, ObservedAt: prepared.issuedAt,
+		AllocationID: allocationID, AllocationGeneration: 1, ObservedAt: observedAt,
 		Authenticator: make([]byte, sha256.Size)}
 	if p.Validate() != nil {
-		if bridge.local != nil {
-			bridge.local.close()
-		}
+		_ = bridge.Close()
 		return ports.OwnedAllocationPublicationV2{}, ErrInvalidPreparedInvocation
 	}
 	p.Authenticator, err = bridge.authenticate(p)
 	if err != nil {
-		if bridge.local != nil {
-			bridge.local.close()
-		}
+		_ = bridge.Close()
 		return ports.OwnedAllocationPublicationV2{}, err
 	}
 	return p.Clone(), nil
@@ -90,12 +88,16 @@ func (bridge *BoundedOwnedAllocationPreparationV1) authenticate(p ports.OwnedAll
 	}
 	mac := hmac.New(sha256.New, bridge.preparation.issuer.key[:])
 	writeFrame(mac, "sessionless.actual-owned-allocation-observation.v2")
+	if bridge.managed != nil {
+		writeFrame(mac, "sessionless.managed-allocation-supervisor-key.v1")
+		writeFrame(mac, string(bridge.managed.key))
+	}
 	writeFrame(mac, string(raw))
 	return mac.Sum(nil), nil
 }
 
 func (bridge *BoundedOwnedAllocationPreparationV1) VerifyOwnedAllocationPublication(p ports.OwnedAllocationPublicationV2, at time.Time) error {
-	if bridge == nil || bridge.preparation == nil || (bridge.driver == nil && bridge.local == nil) || p.Validate() != nil ||
+	if bridge == nil || bridge.preparation == nil || (bridge.driver == nil && bridge.local == nil && bridge.managed == nil) || p.Validate() != nil ||
 		at.IsZero() || at.Year() < 1 || at.Year() > 9999 || at.Nanosecond()%1000 != 0 || at.Before(p.ObservedAt) ||
 		p.Authority.SubstrateBinding != bridge.preparation.binding || p.Authority.HarnessBinding.Backend != bridge.preparation.backend {
 		return domain.ErrMembershipDenied
@@ -103,6 +105,10 @@ func (bridge *BoundedOwnedAllocationPreparationV1) VerifyOwnedAllocationPublicat
 	if bridge.local != nil {
 		id, err := bridge.local.identity(p.Authority, p.Allocation)
 		if err != nil || id != p.AllocationID {
+			return domain.ErrMembershipDenied
+		}
+	} else if bridge.managed != nil {
+		if !bridge.managed.matches(p.Authority) {
 			return domain.ErrMembershipDenied
 		}
 	} else if p.Allocation.LocalRuntime != nil || p.AllocationID != string(p.Authority.Lease.ID)+"-in-process" {
@@ -122,6 +128,12 @@ func (bridge *BoundedOwnedAllocationPreparationV1) VerifyOwnedAllocationPublicat
 	if bridge.local != nil {
 		return bridge.local.current(p.Authority, at)
 	}
+	if bridge.managed != nil {
+		id, observedAt, err := bridge.managed.identity(p.Authority, p.Reservation, p.Allocation, at, p.PreparedInvocationExpiresAt)
+		if err != nil || id != p.AllocationID || !observedAt.Equal(p.ObservedAt) {
+			return domain.ErrMembershipDenied
+		}
+	}
 	return nil
 }
 
@@ -130,6 +142,9 @@ func (bridge *BoundedOwnedAllocationPreparationV1) VerifyOwnedAllocationPublicat
 func (bridge *BoundedOwnedAllocationPreparationV1) Close() error {
 	if bridge != nil && bridge.local != nil {
 		bridge.local.close()
+	}
+	if bridge != nil && bridge.managed != nil {
+		bridge.managed.close()
 	}
 	return nil
 }

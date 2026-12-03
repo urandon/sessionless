@@ -37,6 +37,7 @@ type BoundedOwnedAttemptPreparationV1 struct {
 	binding domain.SubstrateBindingV1
 	driver  OwnedAttemptPreflightV1
 	local   *localExecutionAllocationV1
+	managed *managedExecutionAllocationV1
 	burn    OwnedAttemptPreparationBurnV1
 }
 
@@ -71,7 +72,8 @@ func (bridge *BoundedOwnedAttemptPreparationV1) Prepare(
 	fixture := bridge.local == nil && authority.HarnessBinding.Resource.Kind == domain.ProviderResourceCredentiallessFixtureV1 &&
 		authority.HarnessBinding.Resource.CredentialMode == domain.ProviderCredentialNoneV1 && authority.HarnessBinding.Resource.CredentialGeneration == 0
 	local := bridge.local != nil && bridge.local.source.ValidateExecutionBinding(authority, bridge.issuer.clock().UTC()) == nil
-	if bridge.issuer.VerifyGrant(grant) != nil || (!fixture && !local) || authority.HarnessBinding.Profile != domain.HarnessExecutionOwnedAgentV2 ||
+	managed := bridge.managed != nil && bridge.managed.matches(authority)
+	if bridge.issuer.VerifyGrant(grant) != nil || (!fixture && !local && !managed) || authority.HarnessBinding.Profile != domain.HarnessExecutionOwnedAgentV2 ||
 		authority.HarnessBinding.AgentLoopPolicy == nil || authority.HarnessBinding.Backend != bridge.backend ||
 		authority.SubstrateBinding != bridge.binding {
 		return PreparedInvocation{}, substrateErrorV1{code: SubstrateFailureAuthorityInvalidV1}
@@ -103,6 +105,8 @@ func (bridge *BoundedOwnedAttemptPreparationV1) Prepare(
 		// The setup context ends when Prepare returns. The retained allocation
 		// instead belongs to the original invocation context and fixed deadline.
 		allocation, err = bridge.local.preflight(bounded, ctx, authority.Clone(), grant.Reservation.Clone())
+	} else if bridge.managed != nil {
+		allocation, err = bridge.managed.preflight(bounded, ctx, authority.Clone(), grant.Reservation.Clone(), grant.GrantExpiresAt)
 	} else {
 		allocation, err = bridge.driver.Preflight(bounded, authority.Clone())
 	}

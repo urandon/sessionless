@@ -40,7 +40,8 @@ func (p OwnedAllocationPublicationV2) Validate() error {
 		r.Kind == domain.ProviderResourceCredentiallessFixtureV1 && r.CredentialMode == domain.ProviderCredentialNoneV1 && r.CredentialGeneration == 0 && p.Allocation.LocalRuntime == nil
 	local := b.BackendKind == domain.HarnessBackendDirectOpenAICompatibleV1 && b.ProviderContractKind == domain.ProviderContractConfiguredEndpointV1 &&
 		s.Kind == domain.SubstrateLocalDevelopmentV1 && r.Kind == domain.ProviderResourceLocalEndpointV1 && p.Allocation.LocalRuntime != nil
-	if len(p.Authenticator) != sha256.Size || (!fixture && !local) || p.Authority.HarnessBinding.Profile != domain.HarnessExecutionOwnedAgentV2 ||
+	managed := domain.IsManagedOwnedAllocationBindingV1(p.Authority.HarnessBinding, s) && p.Allocation.LocalRuntime == nil
+	if len(p.Authenticator) != sha256.Size || (!fixture && !local && !managed) || p.Authority.HarnessBinding.Profile != domain.HarnessExecutionOwnedAgentV2 ||
 		s.WorkloadMode != domain.SubstrateWorkloadInProcessDirectV1 ||
 		p.Authority.ValidateAt(p.ObservedAt) != nil || p.Reservation.ValidateForAuthority(p.Authority) != nil ||
 		p.Allocation.ValidateForBinding(p.Authority.SubstrateBinding, p.Authority.HarnessBinding.Backend) != nil ||

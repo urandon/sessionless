@@ -36,6 +36,17 @@ func isManagedCapacityBackendV1(b HarnessBackendDescriptorV1) bool {
 		b.CredentialDeliveryKind == ProviderCredentialDeliveryDirectV1
 }
 
+// IsManagedOwnedAllocationBindingV1 identifies the image-backed direct owned
+// loop, not a local/fixture or native subprocess profile. This is structural
+// routing only: the publisher still needs original platform attestation and
+// Store current authority before registration.
+func IsManagedOwnedAllocationBindingV1(h HarnessBindingV2, s SubstrateBindingV1) bool {
+	return h.Profile == HarnessExecutionOwnedAgentV2 && h.AgentLoopPolicy != nil && h.AgentLoopPolicy.Profile == AgentLoopOwnedPublicV1 &&
+		isManagedCapacityBackendV1(h.Backend) && isManagedCapacityResourceV1(h.Resource.Kind) &&
+		h.Resource.CredentialMode == ProviderCredentialInvocationV1 && isManagedCapacitySubstrateV1(s.Kind) &&
+		s.WorkloadMode == SubstrateWorkloadInProcessDirectV1
+}
+
 // ValidateManagedCapacityProfileV1 checks structural eligibility only. It
 // neither verifies an installation's review nor checks current Store authority.
 func ValidateManagedCapacityProfileV1(p OwnedAgentProfileCurrentV1) error {

@@ -879,6 +879,13 @@ capability stays truthfully unsupported or unknown; the request advertises no
 tools. A tool-capable full agent still
 uses `owned_agent_public_v1` and its independently funded service grants.
 
+The current local development connection accepts text input only. The Web
+composer disables new attachments for it, and message ingress rejects new
+attachment submissions before claiming or promoting uploads. An exact retry
+of a committed message still returns its original result, including after a
+compute change. This restriction does not apply to attached-worker inputs
+and does not qualify file or image support for the managed release.
+
 ### Canonical authority and actual allocations
 
 The existing profile locator is the discriminant. Preserve it through the

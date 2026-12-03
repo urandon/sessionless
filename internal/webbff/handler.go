@@ -1266,6 +1266,8 @@ func (handler *Handler) writeError(w http.ResponseWriter, request *http.Request,
 		handler.writeFailure(w, request, webcontract.ErrorConflict, "The idempotency key conflicts with an earlier session mutation.")
 	case errors.Is(err, webapi.ErrComputeUnavailable):
 		handler.writeFailure(w, request, webcontract.ErrorConflict, "Exactly one compute connection must be configured before sending a message.")
+	case errors.Is(err, webapi.ErrLocalAttachmentsUnsupported):
+		handler.writeFailure(w, request, webcontract.ErrorInvalidRequest, "This local compute connection only accepts text. Remove files before sending.")
 	case errors.Is(err, domain.ErrUploadIntentConflict), errors.Is(err, domain.ErrUploadIntentExpired),
 		errors.Is(err, domain.ErrUploadIntentCommitted), errors.Is(err, domain.ErrUploadIntentNotCommitted),
 		errors.Is(err, domain.ErrUploadIntentClaimed), errors.Is(err, domain.ErrUploadMismatch):

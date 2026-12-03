@@ -45,6 +45,15 @@ const session: SessionSummary = {
   updated_at: '2026-08-18T01:00:00Z',
 };
 
+const localCompute: ComputeStatus = {
+  availability: 'ready',
+  connection: {
+    kind: 'local_development',
+    provider: 'local_model',
+    observed_at: '2026-08-18T01:00:00Z',
+  },
+};
+
 describe('SessionDetail canonical answer citations', () => {
   it('does not restore source links from a late poll after identity denial', async () => {
     const identityRead = barrier<Identity>();
@@ -251,6 +260,7 @@ describe('SessionDetail', () => {
     expect(
       await screen.findByText('Local model · runs on the owner’s machine'),
     ).toBeInTheDocument();
+    expect(screen.getByLabelText('Attach files')).toBeDisabled();
     const composer = await screen.findByLabelText('Message');
     await fireEvent.input(composer, { target: { value: 'use my local model' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
@@ -332,6 +342,103 @@ describe('SessionDetail', () => {
       createMessage.mock.calls[1]?.[1]?.idempotency_key,
     );
     expect(createMessage.mock.calls[0]?.[1]).toMatchObject({ text: 'retry me' });
+  });
+
+  it('keeps a selected file removable without uploading when preflight turns local', async () => {
+    const subscription = await api().getComputeStatus('ses-1');
+    const getComputeStatus = vi
+      .fn()
+      .mockResolvedValueOnce(subscription)
+      .mockResolvedValue(localCompute);
+    const client = api({ getComputeStatus });
+    const hashFileFn = vi.fn();
+    const putUploadFn = vi.fn();
+    render(SessionDetail, { client, sessionId: 'ses-1', hashFileFn, putUploadFn });
+    const composer = await screen.findByLabelText('Message');
+    await fireEvent.input(composer, { target: { value: 'keep my text' } });
+    await fireEvent.change(screen.getByLabelText('Attach files'), {
+      target: { files: [new File(['abc'], 'note.txt', { type: 'text/plain' })] },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    expect(
+      await screen.findByText(
+        'This local compute connection only accepts text. Remove files before sending.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('note.txt', { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(hashFileFn).not.toHaveBeenCalled();
+    expect(putUploadFn).not.toHaveBeenCalled();
+    expect(client.createUpload).not.toHaveBeenCalled();
+    expect(client.commitUpload).not.toHaveBeenCalled();
+    expect(client.createMessage).not.toHaveBeenCalled();
+    await fireEvent.click(screen.getByRole('button', { name: 'Remove note.txt' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(client.createMessage).toHaveBeenCalledOnce());
+    expect(client.createMessage).toHaveBeenCalledWith(
+      'ses-1',
+      expect.objectContaining({ text: 'keep my text', upload_ids: undefined }),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it('replays an attempted attachment message unchanged after preflight turns local', async () => {
+    const subscription = await api().getComputeStatus('ses-1');
+    const createUpload = vi.fn().mockResolvedValue({
+      upload_id: 'up-1',
+      method: 'PUT',
+      url: 'https://objects.example/one',
+      headers: {},
+      expires_at: '2026-08-18T02:00:00Z',
+    });
+    const commitUpload = vi.fn().mockResolvedValue({
+      upload_id: 'up-1',
+      name: 'note.txt',
+      media_type: 'text/plain',
+      size: 3,
+    });
+    const createMessage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('ambiguous response'))
+      .mockResolvedValueOnce({
+        session_id: 'ses-1',
+        event_id: 'evt-2',
+        sequence: 2,
+        run_id: 'run-1',
+        created: false,
+        compute: subscription.connection,
+      });
+    const getComputeStatus = vi
+      .fn()
+      .mockResolvedValueOnce(subscription)
+      .mockResolvedValueOnce(subscription)
+      .mockResolvedValue(localCompute);
+    const hashFileFn = vi.fn().mockResolvedValue({
+      sha256: 'a'.repeat(64),
+      contentMD5: 'kAFQmDzST7DWlj99KOF/cg==',
+    });
+    const putUploadFn = vi.fn().mockResolvedValue(undefined);
+    render(SessionDetail, {
+      client: api({ getComputeStatus, createUpload, commitUpload, createMessage }),
+      sessionId: 'ses-1',
+      hashFileFn,
+      putUploadFn,
+    });
+    await screen.findByLabelText('Message');
+    await fireEvent.change(screen.getByLabelText('Attach files'), {
+      target: { files: [new File(['abc'], 'note.txt', { type: 'text/plain' })] },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await fireEvent.click(await screen.findByRole('button', { name: 'Retry send' }));
+
+    await waitFor(() => expect(createMessage).toHaveBeenCalledTimes(2));
+    expect(createMessage.mock.calls[0]?.[1]).toMatchObject({ upload_ids: ['up-1'] });
+    expect(createMessage.mock.calls[1]?.[1]).toEqual(createMessage.mock.calls[0]?.[1]);
+    expect(hashFileFn).toHaveBeenCalledOnce();
+    expect(putUploadFn).toHaveBeenCalledOnce();
+    expect(createUpload).toHaveBeenCalledOnce();
+    expect(commitUpload).toHaveBeenCalledOnce();
   });
 
   it('uses fresh upload and message idempotency keys after editing a failed submission', async () => {

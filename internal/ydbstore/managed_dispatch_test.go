@@ -19,6 +19,7 @@ type managedDispatchFixtureGraph struct {
 	run            domain.Run
 	attempt        domain.Attempt
 	outbox         domain.DispatchOutbox
+	reservationID  domain.QuotaReservationID
 	rows, pending  map[string][]driver.Value
 	snapshots      [][]driver.Value
 	snapshotReads  int
@@ -56,6 +57,10 @@ func (g *managedDispatchFixtureGraph) lookup(statement string) (managedHoldAutho
 		return query("final-index", string(run.TenantID), string(run.SessionID), string(a.ID))
 	case managedDispatchCountersSQL:
 		return query("counters", string(run.TenantID))
+	case managedDispatchAckOutboxSQL:
+		return query("outbox-physical", string(run.TenantID), string(o.ID))
+	case managedDispatchAckReadySQL:
+		return query("dispatch-ready", g.readyKey()...)
 	case ownedAdmissionSQL:
 		return query("final", string(run.TenantID), string(a.ID))
 	case `SELECT SUBSTRING(CAST(record AS String), 0, 8193) FROM run_explanation_heads_v1 WHERE tenant_id=$1 AND run_id=$2`:
@@ -94,8 +99,19 @@ func (g *managedDispatchFixtureGraph) write(statement string, v []driver.Value) 
 		return driver.RowsAffected(1), nil
 	}
 	switch statement {
+	case managedDispatchAckReadyDeleteSQL:
+		if !reflect.DeepEqual(v, g.readyKey()) || pending["dispatch-ready"] == nil {
+			return nil, errManagedStorageFixture
+		}
+		delete(pending, "dispatch-ready")
+	case managedDispatchAckPublishSQL:
+		if len(v) != 5 || v[0] != string(domain.DispatchPublished) || v[3] != string(run.TenantID) || v[4] != string(g.outbox.ID) || pending["outbox-physical"] == nil {
+			return nil, errManagedStorageFixture
+		}
+		pending["outbox"] = []driver.Value{v[2]}
+		pending["outbox-physical"][0], pending["outbox-physical"][3], pending["outbox-physical"][5] = v[2], v[0], v[1]
 	case managedDispatchJobInsertSQL:
-		if len(v) != 7 || v[0] != string(run.TenantID) || v[1] != string(run.ID) || v[2] != string(attempt.ID) || v[3] != "reservation" || pending["job"] != nil {
+		if len(v) != 7 || v[0] != string(run.TenantID) || v[1] != string(run.ID) || v[2] != string(attempt.ID) || v[3] != string(g.reservationID) || pending["job"] != nil {
 			return nil, errManagedStorageFixture
 		}
 		pending["job"] = []driver.Value{v[6]}
@@ -139,7 +155,7 @@ func newManagedDispatchFixture(t *testing.T) (*managedHoldSQLFixture, *Store, po
 	f.run.Status = domain.RunCreated
 	manifest := domain.ArtifactManifest{ID: outbox.InputManifestID, TenantID: f.run.TenantID, RunID: f.run.ID,
 		Artifacts: []domain.Artifact{}, CreatedAt: f.at}
-	f.dispatch = &managedDispatchFixtureGraph{run: f.run.Clone(), attempt: attempt, outbox: outbox.Clone(), rows: map[string][]driver.Value{
+	f.dispatch = &managedDispatchFixtureGraph{run: f.run.Clone(), attempt: attempt, outbox: outbox.Clone(), reservationID: hold.ID, rows: map[string][]driver.Value{
 		"run":       {managedAdmissionTestJSON(t, f.run)},
 		"run-index": {string(f.run.TriggerEventID), string(f.run.Status)},
 		"attempt":   {managedAdmissionTestJSON(t, attempt)},

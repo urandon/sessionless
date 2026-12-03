@@ -22,6 +22,7 @@ type managedHoldSQLFixture struct {
 	quotaCapacitySQLFixture
 	at, expires       time.Time
 	bucket            uint32
+	reservationID     domain.QuotaReservationID
 	physicalKey       string
 	slot, pendingSlot []driver.Value
 	authorityReads    map[string]managedHoldAuthorityRead
@@ -68,6 +69,14 @@ func (tx managedHoldSQLTx) Commit() error {
 }
 
 func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement string, args []driver.NamedValue) (driver.Rows, error) {
+	if g := f.dispatch; g != nil && quotaCapacityFlat(statement) == "SELECT payload FROM dispatch_outbox WHERE tenant_id = $1 AND dispatch_outbox_id = $2" {
+		// The ordinary dispatcher wake reads the committed row outside an
+		// authority callback, not the snapshot staged by a previous call.
+		if len(args) != 2 || args[0].Value != string(g.outbox.TenantID) || args[1].Value != string(g.outbox.ID) {
+			return nil, errManagedStorageFixture
+		}
+		return &explanationFixtureRows{values: g.rows["outbox"]}, ctx.Err()
+	}
 	var row []driver.Value
 	switch statement {
 	case "SELECT CurrentUtcTimestamp()":
@@ -95,7 +104,7 @@ func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement stri
 		if f.dispatch == nil {
 			return f.quotaCapacitySQLFixture.QueryContext(ctx, statement, args)
 		}
-		if len(args) != 2 || args[0].Value != string(f.run.TenantID) || args[1].Value != "reservation" {
+		if len(args) != 2 || args[0].Value != string(f.run.TenantID) || args[1].Value != string(f.reservationID) {
 			return nil, errManagedStorageFixture
 		}
 		row = f.pendingQuota
@@ -123,7 +132,7 @@ func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement stri
 
 func (f *managedHoldSQLFixture) matchesExpiryKey(args []driver.NamedValue) bool {
 	return len(args) >= 4 && args[0].Value == int64(f.bucket) && args[1].Value == f.expires &&
-		args[2].Value == string(f.run.TenantID) && args[3].Value == "reservation"
+		args[2].Value == string(f.run.TenantID) && args[3].Value == string(f.reservationID)
 }
 
 func (f *managedHoldSQLFixture) ExecContext(ctx context.Context, statement string, args []driver.NamedValue) (driver.Result, error) {
@@ -140,7 +149,7 @@ func (f *managedHoldSQLFixture) ExecContext(ctx context.Context, statement strin
 	}
 	switch statement {
 	case managedQuotaWriteSQLV2:
-		if len(values) != 10 || values[0] != string(f.run.TenantID) || values[1] != "reservation" || values[2] != string(f.run.ID) || values[3] != "" {
+		if len(values) != 10 || values[0] != string(f.run.TenantID) || values[1] != string(f.reservationID) || values[2] != string(f.run.ID) || values[3] != "" {
 			return nil, errManagedStorageFixture
 		}
 		f.pendingQuota = []driver.Value{values[9], values[1], values[0], values[2], values[3], values[4], values[5], values[6], values[7], values[8]}
@@ -186,7 +195,7 @@ func newManagedHoldSQLFixture(t *testing.T) (*managedHoldSQLFixture, *Store, dom
 	}
 	f := &managedHoldSQLFixture{
 		quotaCapacitySQLFixture: quotaCapacitySQLFixture{run: run, expiry: make(map[string][]driver.Value)},
-		at:                      at, expires: hold.ExpiresAt, bucket: bucket, physicalKey: physicalKey,
+		at:                      at, expires: hold.ExpiresAt, bucket: bucket, reservationID: hold.ID, physicalKey: physicalKey,
 	}
 	db := sql.OpenDB(f)
 	db.SetMaxOpenConns(1)

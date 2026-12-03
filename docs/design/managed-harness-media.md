@@ -1,6 +1,6 @@
 # Managed harness file and image input
 
-**Proposal 0.1.0 — offline engineering design, not an enabled profile.**
+**Proposal 0.2.0 — offline engineering design, not an enabled profile.**
 
 Implements the media portion of [#175](https://gitcode.com/urandon/sessionless/issues/175)
 and feeds the real WebUI proof in [#35](https://gitcode.com/urandon/sessionless/issues/35).
@@ -71,44 +71,90 @@ contract would not implement the managed agent loop.
    stops without a model send. Do not pass MIME, content, object keys or
    provider body text into public operations logs. No new blind retry on
    transport ambiguity and no secondary provider on error.
-5. **History and compaction.** Media belongs to its original event, not to
-   the newest message or to the native provider's past response. Preserve
-   event order in both ordinary and restored views and carry the same
-   bounded admitted originals after TOOL/RESULT. For the first media policy,
-   protect media-bearing units and their original content; compact only a
-   contiguous legal text-only prefix and retain the whole protected suffix.
-   A protected media unit is not passed to a text-only summarizer or reduced
-   to a reference. If that cutoff cannot yield a safe fitting request, return
-   a typed limit/unsupported stop. Never drop attachments from a user's
-   mixed history, append a fake replacement event, or pretend the summary
-   observed pixels it did not receive. Existing text profiles and old
-   retained receipts keep their own encoding/compatibility; they are not
-   silently reinterpreted. Superseding a stored context encoding requires
-   explicit version validation.
+5. **History and compaction.** Across ordinary, restored and post-TOOL/RESULT
+   views, keep each protected original exactly once and in source order.
+   Apply the existing older-prefix/latest-complete-suffix cut, not a cut
+   before the first image. Within the prefix, keep all protected system/user
+   units and any connected protected component outside the text-only
+   summarizer input. Summarize only eligible assistant/tool units within
+   that prefix as complete correlated units. The manifest retains separate
+   ordered covered/protected/suffix sets with immutable original references;
+   parent summary bytes are never coverage. For generation two, advance
+   through additional eligible assistant/tool units and verify prior coverage
+   and cut closure before rebuilding. A fresh Run verifies the two-generation
+   closure and reopens the same authorized original media by reference,
+   not a provider conversation. If protected originals or either required
+   request cannot fit, use `context_no_fit`. Never pretend a summary saw pixels
+   it did not receive. Old text receipts retain their compatibility; this
+   renderer cannot adopt them as media receipts. Revalidate canonical
+   material or stop, not decoder fallback.
 
-The renderer need not duplicate the file bytes in every representation. Count
-encoded body bytes and memory copies at each boundary, including inline
-encoding, canonical text, preserved originals, tools, results and response
-reserves. Exact profile limits cover per-file and total compressed bytes,
-image dimensions and decoded pixel count, attachment count per entire
-admitted view, retained reads, encoder bytes, image detail and conservative
-model-token/cost upper bounds. The fixture should use explicit narrow local
-limits (for example 16 KiB text, 64 KiB compressed image, 1024 px per side);
-these are **test inputs**, not approved real profile ceilings. An existing
-byte-only text estimator is not evidence that the actual image tokens fit.
-Every repeated model send debits the still-present source material against
-per-call and aggregate ceilings. Never re-open a network operation for
-pricing or token introspection of a user's file.
+## Closed offline wire and fit
+
+The proposed discriminator is `owned_media_chat_completions.v1`, separate
+from the text codec. Its local ordered source mapping is keyed by
+`(canonical event ID, sequence, zero-based envelope attachment ordinal)`.
+Each entry includes declared type, original size and digest and, for images,
+verified width and height; it maps to the original bounded payload and one
+user part position. Repeated names are display data. Digest this ordered
+mapping using canonical reference encodings; the provider never gets
+internal IDs, blob keys or URLs. The attempt's existing request custody
+joins the source and frozen wire body digests. Compatibility binds the
+discriminator, source-mapping/renderer version, profile/model/route,
+instructions, detail, calibration and compaction policy.
+
+The fixture reuses the established single-completion fields: `model`,
+`stream:false`, `n:1`, `max_tokens`, ordered `messages`, and the separately
+frozen function schema catalog when nonempty. Trusted system text, assistant
+text and correlated tool results remain strings. A call has assistant
+`content:null`, one function with ID/name and JSON arguments encoded as a
+string, followed immediately by its tool result with the same `tool_call_id`.
+Unknown fields/roles/part kinds and incomplete or duplicate call IDs deny.
+User content is an ordered array: actual task/history text, then attachment
+parts in original ordinal order:
+
+- `{"type":"text","text":"…"}` carries bounded JSON-quoted file content and
+  its display name as untrusted data, or actual user message text.
+- `{"type":"image_url","image_url":{"url":"data:image/png;base64,…","detail":"high"}}`
+  carries exactly the validated original bytes; JPEG substitutes
+  `image/jpeg`. No URL-like source supplied by the browser or file is usable.
+
+No provider extras, state IDs, tools beyond the frozen registry, redirect or
+lookup are implied. A real route must explicitly support this format or get
+a separately reviewed codec rather than silently dropping a field. High
+detail is pinned for the fixture only.
+
+The goldens use at most two text files (16 KiB each) and two compressed
+images (64 KiB each, at most 1024 px per side and 1,048,576 pixels) in the
+entire view, a 256 KiB encoded-request ceiling and a 1 MiB aggregate operation
+body ceiling. These are fixture limits, not approved live limits. Check full
+JSON length with the same bounded encoding rules before allocating the
+request: for an image byte count `n`, charge `4 × ceil(n / 3)` plus its literal
+data/MIME prefix and JSON framing. Use escaped string length, not raw UTF-8
+length, for wire accounting. Check the remaining aggregate budget before
+each encode, and require frozen body length to agree with preflight. Bound
+decoded pixels, read/codec buffers and copies independently of wire bytes and
+clear owned buffers on release. No allocation uses unverified dimensions.
+
+Token fit is separate calibrated DATA for the exact renderer/model/detail.
+Charge an upper bound for text, tool/schema and per-message framing plus a
+conservative calibrated bound per image dimension/detail class, then add
+output reserve. Unknown class/estimator, overflow, identity mismatch or
+no-fit deny. The offline oracle uses synthetic per-message/tool fixed charges,
+escaped non-image bytes and `2 × ceil(width/32) × ceil(height/32)` per image.
+Boundary fixtures exercise both byte and token refusal. The synthetic rule
+can authorize **no real model**. Real activation requires independently
+qualified image-token and text/template bounds and price evidence; a byte-only
+text estimator is inadmissible. Every repeated model send charges the
+still-present sources against per-call and remaining cumulative budgets,
+including actual encoded bytes and response reserve. Never call a remote
+token introspection or pricing endpoint with user material.
 
 ## Provider choice and alternatives
 
-Use one explicit Chat Completions-shaped wire validation target for offline
-fixtures: ordered text plus inline image content parts, one function call
-and correlated result, no provider-side conversation state, remote file
-reference or server tools. The fixture validates bytes and correlation, not
-a vendor account. The encoder must not make a promise for every compatible
-provider: content parts, tool-result replay and finish/usage fields are
-checked for one exact route before enabling it.
+The fixture validates bytes and correlation, not a vendor account. Content
+parts, tool-result replay and finish/usage fields are checked for one exact
+route before enabling it.
 
 - Inline media avoids a provider fetch of a public/presigned URL and provider
   file lifecycle; its byte expansion is accounted for. A separate OCR/parser
@@ -141,7 +187,7 @@ metering, policy terms for a particular account, or successful operation.
 | --- | --- | --- |
 | 1 | Adapt authorized canonical attachment selection to a bounded in-memory validation step. No composer, transport, or profile activation changes. | Exact ordered file bytes and static image pixels available for declared test attachments; malformed/oversize/count/digest/tenant/session/ordinal/wrong MIME/cancel paths deny with no provider effect; rejected/tombstoned material cannot be restored by a late read. |
 | 2 | Compile ordered media into a versioned immutable request and conservative joint fit; verify repeated request custody. | Fake transport observes bounded original UTF-8 and decodable exact image parts alongside text, not path or reference only. Scripted MODEL → TOOL → RESULT → MODEL validates correlation and same admitted media, single send, cumulative original-byte/token charges, and no leaks or fallback. |
-| 3 | Wire explicit admitted profile and safe Web failure projection; retain originals across canonical history/compaction. | Normal Web and queue fixture returns durable answer/artifacts after refresh; later turn and compaction fixtures require facts unique to older protected originals. Cross-owner/tenant and corrupt history, unavailable model, revoke, abort and ambiguous outcomes fail safely. Local text and attached media regression unchanged. |
+| 3 | Wire explicit admitted profile and safe Web failure projection; retain originals across canonical history/compaction. | Normal Web→queue→worker fixture yields durable answer/artifacts in a browser after refresh and new login. Two successful compactions with media in the *first* user turn and fresh-Run restoration each preserve protected originals and require facts unique to those bytes. Cross-owner/tenant and corrupt history, unavailable model, revoke, abort and ambiguous outcomes fail safely. Local text and attached media regression unchanged. |
 | 4 | Real selected-route qualification and browser evidence in #175/#35 with #90/#92. | Separately approved budget, data class, egress and immutable profile/image; verified actual file-specific fact and image-only fact, useful model/tool/result loop, current readback, rollback. An adversarial comparison changes only source bytes, not its name or user prompt, to show actual consumption. |
 
 Work items are ordered integration slices, not new release gates. Steps 1–3

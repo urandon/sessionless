@@ -68,6 +68,15 @@ func (f *managedHoldSQLFixture) QueryContext(ctx context.Context, statement stri
 	switch statement {
 	case "SELECT CurrentUtcTimestamp()":
 		row = []driver.Value{f.at}
+	case admittedSnapshotMetadataSQL:
+		g := f.dispatch
+		if g == nil || g.outbox.ContextWindow == nil || len(args) != 4 || args[0].Value != string(g.run.TenantID) ||
+			args[1].Value != string(g.run.SessionID) || args[2].Value != int64(g.outbox.ContextWindow.ThroughSequence) || args[3].Value != int64(16) {
+			return nil, errManagedStorageFixture
+		}
+		f.queries++
+		f.queriesThisTx++
+		return &managedDispatchSnapshotRows{graph: g}, ctx.Err()
 	case managedSlotReadSQLV2:
 		if len(args) != 2 || args[0].Value != string(f.run.TenantID) || args[1].Value != f.physicalKey {
 			return nil, errManagedStorageFixture

@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -18,6 +19,25 @@ type managedDispatchFixtureGraph struct {
 	attempt       domain.Attempt
 	outbox        domain.DispatchOutbox
 	rows, pending map[string][]driver.Value
+	snapshots     [][]driver.Value
+	snapshotReads int
+}
+
+type managedDispatchSnapshotRows struct {
+	graph *managedDispatchFixtureGraph
+	index int
+}
+
+func (*managedDispatchSnapshotRows) Columns() []string { return []string{"record"} }
+func (*managedDispatchSnapshotRows) Close() error      { return nil }
+func (r *managedDispatchSnapshotRows) Next(dest []driver.Value) error {
+	if r.index == len(r.graph.snapshots) {
+		return io.EOF
+	}
+	copy(dest, r.graph.snapshots[r.index])
+	r.graph.snapshotReads++
+	r.index++
+	return nil
 }
 
 func (g *managedDispatchFixtureGraph) lookup(statement string) (managedHoldAuthorityRead, bool) {
@@ -222,6 +242,53 @@ func TestManagedResourceDispatchLateFailureRollsBackWholeGraph(t *testing.T) {
 				f.commits != 0 || f.rollbacks != 1 || len(f.quota) != 0 || len(f.slot) != 0 || len(f.expiry) != 0 ||
 				!reflect.DeepEqual(f.dispatch.rows, before) {
 				t.Fatalf("late failure escaped atomic rollback: result=%+v err=%v writes=%d commits=%d rollbacks=%d", result, err, f.writes, f.commits, f.rollbacks)
+			}
+		})
+	}
+}
+
+func TestManagedResourceDispatchChargesCompleteSnapshotSelection(t *testing.T) {
+	for _, count := range []int{16, 17} {
+		name := "bounded"
+		if count == 17 {
+			name = "over_queried_cap"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, store, request := newManagedDispatchFixture(t)
+			g := f.dispatch
+			g.outbox.ContextWindow = &domain.SessionContextWindow{ThroughSequence: 32}
+			g.rows["outbox"] = []driver.Value{managedAdmissionTestJSON(t, g.outbox)}
+			for i := 0; i < count; i++ {
+				version := uint64(count - i)
+				snapshot := domain.SessionSnapshot{ID: "snapshot-dispatch", TenantID: g.run.TenantID, SessionID: g.run.SessionID,
+					Version: version, ThroughSequence: version, EventCount: version, UncompressedSize: 1, CreatedAt: f.at,
+					FormatVersion: domain.SessionSnapshotFormatV1, Compression: domain.SessionSnapshotCompressionZstandard,
+					Payload: domain.BlobRef{TenantID: g.run.TenantID, Size: 1, SHA256: strings.Repeat("a", 64),
+						Key: domain.SessionSnapshotObjectKey(g.run.TenantID, g.run.SessionID, version)}}
+				if err := snapshot.Validate(); err != nil {
+					t.Fatal(err)
+				}
+				raw := managedAdmissionTestJSON(t, snapshot)
+				g.snapshots = append(g.snapshots, []driver.Value{raw + strings.Repeat(" ", admittedSnapshotMetadataBytes-len(raw))})
+			}
+			result, err := store.admitManagedResourceDispatchV2(t.Context(), request)
+			if g.snapshotReads != count {
+				t.Fatalf("snapshot reads=%d want %d; err=%v", g.snapshotReads, count, err)
+			}
+			if count == 17 {
+				if !errors.Is(err, domain.ErrMembershipDenied) || result.Admitted || f.writes != 0 || f.commits != 0 {
+					t.Fatalf("unbounded snapshot response was accepted: admitted=%t err=%v writes=%d", result.Admitted, err, f.writes)
+				}
+				return
+			}
+			if err != nil || !result.Admitted || result.ThroughSequence != 32 || f.queries+f.writes > ownedAuthorityMaxStatements {
+				t.Fatalf("bounded snapshot response missed admission: admitted=%t through=%d err=%v statements=%d", result.Admitted, result.ThroughSequence, err, f.queries+f.writes)
+			}
+			var job domain.WorkerJob
+			if err := json.Unmarshal([]byte(g.rows["job"][0].(string)), &job); err != nil || job.ContextWindow == nil ||
+				job.ContextWindow.SnapshotVersion == nil || *job.ContextWindow.SnapshotVersion != 16 ||
+				job.ContextWindow.AfterSequence != 16 || job.ContextWindow.ThroughSequence != 32 {
+				t.Fatalf("expected latest bounded snapshot to be pinned: %v", err)
 			}
 		})
 	}

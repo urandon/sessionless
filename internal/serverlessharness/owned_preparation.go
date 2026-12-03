@@ -69,7 +69,7 @@ func (bridge *BoundedOwnedAttemptPreparationV1) Prepare(
 	}
 	grant = grant.Clone()
 	authority := grant.Authority
-	fixture := bridge.local == nil && authority.HarnessBinding.Resource.Kind == domain.ProviderResourceCredentiallessFixtureV1 &&
+	fixture := bridge.local == nil && bridge.managed == nil && authority.HarnessBinding.Resource.Kind == domain.ProviderResourceCredentiallessFixtureV1 &&
 		authority.HarnessBinding.Resource.CredentialMode == domain.ProviderCredentialNoneV1 && authority.HarnessBinding.Resource.CredentialGeneration == 0
 	local := bridge.local != nil && bridge.local.source.ValidateExecutionBinding(authority, bridge.issuer.clock().UTC()) == nil
 	managed := bridge.managed != nil && bridge.managed.matches(authority)
@@ -90,6 +90,9 @@ func (bridge *BoundedOwnedAttemptPreparationV1) Prepare(
 	}
 	bounded, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
+	if bridge.managed != nil && (bounded.Err() != nil || !bridge.managed.claim()) {
+		return PreparedInvocation{}, substrateErrorV1{code: SubstrateFailureReconcileV1}
+	}
 	if bridge.issuer.ConsumePreparationGrant(grant) != nil {
 		return PreparedInvocation{}, substrateErrorV1{code: SubstrateFailureReconcileV1}
 	}

@@ -152,3 +152,25 @@ func TestManagedAllocationRejectsSubstitutionAndNoSecondObservation(t *testing.T
 		})
 	}
 }
+
+func TestManagedAllocationDoesNotBurnAnotherValidGrant(t *testing.T) {
+	bridge, f, original, at := managedAllocationBridgeFixture(t)
+	parent, err := domain.BuildAttemptEffectReservationV1(original.Authority, "another-valid-claim", nil, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer := bridge.preparation.issuer
+	other, err := issuer.MintAttemptEffectOwnershipGrant(original.Authority, parent, original.GrantExpiresAt)
+	if err != nil || issuer.VerifyGrant(other) != nil {
+		t.Fatalf("expected a separately authentic test grant: %v", err)
+	}
+	if _, err := bridge.PrepareAllocationPublication(t.Context(), original); err != nil {
+		t.Fatal(err)
+	}
+	rejected, err := bridge.PrepareAllocationPublication(t.Context(), other)
+	_, burnCalls := f.burn.snapshot()
+	if err == nil || !reflect.DeepEqual(rejected, ports.OwnedAllocationPublicationV2{}) ||
+		burnCalls != 1 || f.calls != 1 || issuer.ConsumePreparationGrant(other) != nil {
+		t.Fatalf("a reused bridge consumed another grant: err=%v burns=%d observations=%d", err, burnCalls, f.calls)
+	}
+}

@@ -100,15 +100,26 @@ func (m *managedExecutionAllocationV1) matches(a domain.ServerlessInvocationAuth
 	return err == nil && string(digest) == m.bindingDigest && domain.IsManagedOwnedAllocationBindingV1(a.HarnessBinding, a.SubstrateBinding)
 }
 
+// Claim this per-invocation bridge before even consuming the issuer's grant.
+// Accidental reuse must not burn a different, independently valid parent.
+func (m *managedExecutionAllocationV1) claim() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attempted || m.closed {
+		return false
+	}
+	m.attempted = true
+	return true
+}
+
 func (m *managedExecutionAllocationV1) preflight(setup, invocation context.Context, a domain.ServerlessInvocationAuthorityV1,
 	parent domain.AttemptEffectReservationV1, preparedUntil time.Time) (domain.PreparedAllocationV2, error) {
 	m.mu.Lock()
-	if m.attempted || m.closed {
-		m.mu.Unlock()
+	claimed := m.attempted && !m.closed
+	m.mu.Unlock()
+	if !claimed || setup.Err() != nil || invocation.Err() != nil {
 		return domain.PreparedAllocationV2{}, ErrInvalidPreparedInvocation
 	}
-	m.attempted = true
-	m.mu.Unlock()
 	// This fresh challenge is generated ONLY after the original durable burn.
 	// Replaying a signed observation captured prior to that burn cannot work.
 	var challenge [32]byte

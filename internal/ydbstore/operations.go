@@ -695,6 +695,10 @@ func (store *Store) ClaimLease(
 	claim.ExpiresAt = canonicalAttachedWorkerTime(claim.ExpiresAt)
 	err = store.Transact(ctx, claim.TenantID, func(state ports.StateTx) error {
 		tx := state.(*stateTx)
+		run, err := tx.owningRun(ctx, claim.TenantID, claim.RunID)
+		if err != nil {
+			return err
+		}
 		var currentLeaseID, currentAttemptID, currentWorker string
 		var fence uint64
 		var expiresAt time.Time
@@ -766,10 +770,10 @@ func (store *Store) ClaimLease(
 			AcquiredAt: claim.Now,
 			ExpiresAt:  claim.ExpiresAt,
 		}
-		if err := state.PutLease(ctx, result); err != nil {
+		if err := tx.putLeaseForWritableRun(ctx, run, result); err != nil {
 			return err
 		}
-		_, err := tx.sqlTx.ExecContext(ctx,
+		_, err = tx.sqlTx.ExecContext(ctx,
 			`UPSERT INTO lease_heads
 			 (tenant_id, run_id, lease_id, attempt_id, worker_id,
 			  fence_token, expires_at, updated_at)

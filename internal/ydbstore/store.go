@@ -466,9 +466,25 @@ func (tx *stateTx) PutAttempt(ctx context.Context, attempt domain.Attempt) error
 }
 
 func (tx *stateTx) PutLease(ctx context.Context, lease domain.Lease) error {
-	attempt, run, err := tx.owningAttempt(ctx, lease.TenantID, lease.RunID, lease.AttemptID)
+	run, err := tx.owningRun(ctx, lease.TenantID, lease.RunID)
 	if err != nil {
 		return err
+	}
+	return tx.putLeaseForWritableRun(ctx, run, lease)
+}
+
+// The caller passes the same-callback result of owningRun. Lease claims
+// join it before any head replay or expiry mutation.
+func (tx *stateTx) putLeaseForWritableRun(ctx context.Context, run domain.Run, lease domain.Lease) error {
+	if run.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
+	attempt, found, err := tx.GetAttempt(ctx, lease.AttemptID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("attempt %q not found in tenant %q", lease.AttemptID, tx.tenantID)
 	}
 	if err := lease.ValidateForAttempt(run, attempt); err != nil {
 		return err
@@ -977,6 +993,9 @@ func (tx *stateTx) owningRun(
 	}
 	if !found {
 		return domain.Run{}, fmt.Errorf("run %q not found in tenant %q", runID, tx.tenantID)
+	}
+	if run.ManagedCapacityAssociation != nil {
+		return domain.Run{}, domain.ErrMembershipDenied
 	}
 	if err := ensureSessionWritableTx(ctx, tx, run.SessionID); err != nil {
 		return domain.Run{}, err

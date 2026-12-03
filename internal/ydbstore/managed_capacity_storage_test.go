@@ -8,8 +8,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gitcode.com/urandon/sessionless/internal/domain"
+	"gitcode.com/urandon/sessionless/internal/ports"
 )
 
 func TestManagedCapacityStorageV2UsesExactSeparatePair(t *testing.T) {
@@ -173,6 +175,53 @@ func TestManagedCapacityLegacyServingWritersStayClosed(t *testing.T) {
 		t.Run(step.name, func(t *testing.T) {
 			if err := step.try(); !errors.Is(err, domain.ErrMembershipDenied) {
 				t.Fatalf("managed arm reached uninstalled serving path: %v", err)
+			}
+		})
+	}
+}
+
+func TestManagedCapacityLegacyWriteParentDeniesSeededRun(t *testing.T) {
+	for _, path := range []string{"attempt", "lease", "checkpoint", "artifact", "worker claim"} {
+		t.Run(path, func(t *testing.T) {
+			fixture, store, _ := quotaCapacityFixture(t, false)
+			run := &fixture.run
+			run.SubscriptionConnectionID = ""
+			run.ManagedCapacityAssociation = &domain.ManagedCapacityAssociationV1{
+				Version: 1, TenantID: run.TenantID, OwnerUserID: "owner-a", ResourceKind: domain.ProviderResourceAPIAccountV1, ResourceID: "resource-a",
+			}
+			if err := run.Validate(); err != nil {
+				t.Fatalf("seed must be a valid managed Run: %v", err)
+			}
+			ctx := t.Context()
+			var err error
+			if path == "worker claim" {
+				var claimed domain.Lease
+				claimed, err = store.ClaimWorkerLease(ctx, ports.WorkerLeaseRequest{
+					TenantID: run.TenantID, RunID: run.ID, AttemptID: "attempt", LeaseID: "lease", WorkerID: "worker",
+					Now: run.CreatedAt, ExpiresAt: run.CreatedAt.Add(time.Minute),
+				})
+				if claimed != (domain.Lease{}) {
+					t.Fatal("managed claim returned a lease")
+				}
+			} else {
+				err = store.Transact(ctx, run.TenantID, func(tx ports.StateTx) error {
+					switch path {
+					case "attempt":
+						return tx.PutAttempt(ctx, domain.Attempt{TenantID: run.TenantID, RunID: run.ID, ID: "attempt"})
+					case "lease":
+						return tx.PutLease(ctx, domain.Lease{TenantID: run.TenantID, RunID: run.ID, AttemptID: "attempt", ID: "lease"})
+					case "checkpoint":
+						return tx.PutCheckpoint(ctx, domain.Checkpoint{TenantID: run.TenantID, RunID: run.ID, AttemptID: "attempt"})
+					case "artifact":
+						return tx.PutArtifactManifest(ctx, domain.ArtifactManifest{TenantID: run.TenantID, RunID: run.ID})
+					default:
+						t.Fatalf("unrecognized write path %q", path)
+						return nil
+					}
+				})
+			}
+			if !errors.Is(err, domain.ErrMembershipDenied) || fixture.queries != 1 || fixture.writes != 0 || fixture.commits != 0 {
+				t.Fatalf("write parent did not deny before side effects: err=%v queries=%d writes=%d commits=%d", err, fixture.queries, fixture.writes, fixture.commits)
 			}
 		})
 	}

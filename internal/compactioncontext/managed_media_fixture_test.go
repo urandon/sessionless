@@ -80,6 +80,11 @@ func fixtureManagedRequest(t *testing.T, text string, pixel color.NRGBA) (*compa
 // source data, not names, prompt hints, caller metadata, or a provider API.
 func probeManagedBody(t *testing.T, body []byte) (string, color.NRGBA) {
 	t.Helper()
+	return probeManagedBodyAt(t, body, 1)
+}
+
+func probeManagedBodyAt(t *testing.T, body []byte, at int) (string, color.NRGBA) {
+	t.Helper()
 	var wire struct {
 		Model    string
 		Messages []struct {
@@ -87,15 +92,15 @@ func probeManagedBody(t *testing.T, body []byte) (string, color.NRGBA) {
 			Content json.RawMessage
 		}
 	}
-	if err := json.Unmarshal(body, &wire); err != nil || len(wire.Messages) < 3 || wire.Model != "sessionless-offline-managed-media-v1" ||
-		wire.Messages[1].Role != "user" || bytes.Contains(body, []byte("tenants/")) || bytes.Contains(body, []byte("event-1")) {
+	if err := json.Unmarshal(body, &wire); err != nil || len(wire.Messages) < 3 || at >= len(wire.Messages) || wire.Model != "sessionless-offline-managed-media-v1" ||
+		wire.Messages[at].Role != "user" || bytes.Contains(body, []byte("tenants/")) || bytes.Contains(body, []byte("event-1")) {
 		t.Fatalf("wire is not closed fixture with private source mapping: %v", err)
 	}
 	var parts []struct {
 		Type, Text string
 		ImageURL   struct{ URL, Detail string } `json:"image_url"`
 	}
-	if err := json.Unmarshal(wire.Messages[1].Content, &parts); err != nil {
+	if err := json.Unmarshal(wire.Messages[at].Content, &parts); err != nil {
 		t.Fatal(err)
 	}
 	if len(parts) != 3 || parts[0].Type != "text" || parts[0].Text != "fixture task" || parts[1].Type != "text" || parts[2].Type != "image_url" || parts[2].ImageURL.Detail != "high" {

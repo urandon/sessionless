@@ -30,9 +30,10 @@ var ErrManagedMediaFit = errors.New("managed media wire fixture does not fit")
 // Non-user messages carry the established closed role/call/result shape;
 // the eventual runtime must source them from its verified operation history.
 type ManagedMediaMessageV1 struct {
-	Message  configuredinference.MessageV1
-	EventID  domain.SessionEventID
-	Sequence uint64
+	Message    configuredinference.MessageV1
+	EventID    domain.SessionEventID
+	Sequence   uint64
+	historical bool
 }
 
 // ManagedMediaFixtureBudgetV1 is synthetic DATA only. Spent is copied from
@@ -64,6 +65,7 @@ type ManagedMediaFixtureRequestV1 struct {
 	Messages          []ManagedMediaMessageV1
 	Tools             []configuredinference.ToolV1
 	Budget            ManagedMediaFixtureBudgetV1
+	history           *boundManagedMediaFixtureHistory
 }
 
 // ManagedMediaFixtureReceiptV1 exposes no bytes, object keys or provider
@@ -110,6 +112,12 @@ func FreezeManagedMediaFixtureV1(originals *ManagedOriginalsV1, request ManagedM
 	defer s.view.mu.RUnlock()
 	if !s.view.live {
 		return nil, ErrManagedMediaWire
+	}
+	if request.history != nil {
+		if request.history.view != s.view || request.history.scope != request.Scope || len(request.Messages) != 0 {
+			return nil, ErrManagedMediaHistory
+		}
+		request.Messages = request.history.messages
 	}
 	plan, sourceDigest, imageTokens, err := prepareMediaFixturePlan(s, request)
 	if err != nil {
@@ -231,6 +239,14 @@ func prepareMediaFixturePlan(s *managedOriginalState, r ManagedMediaFixtureReque
 			return bad()
 		}
 		first := sourceIndex
+		if wrapped.historical {
+			if r.history == nil || pending != "" || m.Role != configuredinference.RoleUserV1 ||
+				m.Text == "" || m.Call != nil || m.ToolCallID != "" || wrapped.EventID != "" || wrapped.Sequence != 0 {
+				return bad()
+			}
+			plan.messages = append(plan.messages, mediaWireMessage{message: m, first: first, last: first})
+			continue
+		}
 		switch m.Role {
 		case configuredinference.RoleUserV1:
 			if m.Text != "" || m.Call != nil || m.ToolCallID != "" {

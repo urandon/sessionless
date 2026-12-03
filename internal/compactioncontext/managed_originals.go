@@ -60,8 +60,17 @@ type managedOriginalState struct {
 	mu       sync.RWMutex
 	lifetime context.Context
 	view     *viewState
+	identity managedOriginalIdentity
 	items    []managedOriginalBody
 	released bool
+}
+
+type managedOriginalIdentity struct {
+	tenant  domain.TenantID
+	session domain.SessionID
+	owner   domain.UserID
+	run     domain.RunID
+	attempt domain.AttemptID
 }
 
 // ManagedOriginalOpenerV1 is the scoped BlobStore.Open shape. Open must honor
@@ -89,7 +98,10 @@ func (view *ViewV1) CaptureManagedOriginalsV1(
 	if err != nil {
 		return nil, err
 	}
-	state := &managedOriginalState{lifetime: lifetime, view: view.state, items: selected}
+	state := &managedOriginalState{
+		lifetime: lifetime, view: view.state, items: selected,
+		identity: managedOriginalIdentity{job.TenantID, job.SessionID, job.CredentialOwnerUserID, job.RunID, job.AttemptID},
+	}
 	result := &ManagedOriginalsV1{state: state}
 	ok := false
 	defer func() {
@@ -328,6 +340,7 @@ func (value *ManagedOriginalsV1) Release() {
 		clear(s.items[i].body)
 	}
 	s.items, s.lifetime, s.view, s.released = nil, nil, nil, true
+	s.identity = managedOriginalIdentity{}
 }
 
 func (ManagedOriginalsV1) MarshalJSON() ([]byte, error) { return nil, ErrManagedOriginals }

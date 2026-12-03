@@ -24,7 +24,7 @@ func ExpectedOperationalDenial(err error) bool {
 		return true
 	}
 	for _, expected := range []error{
-		ErrResourceUnavailable, ErrComputeUnavailable, sessionapi.ErrSessionUnavailable,
+		ErrResourceUnavailable, ErrComputeUnavailable, ErrLocalAttachmentsUnsupported, sessionapi.ErrSessionUnavailable,
 		domain.ErrMembershipDenied, domain.ErrMembershipVersionChanged,
 		domain.ErrWebSessionExpired, domain.ErrWebSessionRevoked, domain.ErrWebSessionRotation,
 		domain.ErrLoginChallengeConsumed, domain.ErrLoginChallengeExpired,

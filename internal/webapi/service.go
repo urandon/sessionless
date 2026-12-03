@@ -29,8 +29,9 @@ const (
 )
 
 var (
-	ErrResourceUnavailable = errors.New("web resource is unavailable")
-	ErrComputeUnavailable  = errors.New("exactly one compute connection is required")
+	ErrResourceUnavailable         = errors.New("web resource is unavailable")
+	ErrComputeUnavailable          = errors.New("exactly one compute connection is required")
+	ErrLocalAttachmentsUnsupported = errors.New("the local compute connection only accepts text")
 )
 
 type Config struct {
@@ -266,6 +267,9 @@ func (service *Service) SubmitMessage(
 	compute, err := projectComputeConnection(connections[0])
 	if err != nil {
 		return webcontract.CreateMessageResponse{}, err
+	}
+	if compute.Kind == webcontract.ComputeLocalDevelopment && len(request.UploadIDs) != 0 {
+		return webcontract.CreateMessageResponse{}, ErrLocalAttachmentsUnsupported
 	}
 	input.SubscriptionConnectionID = connections[0].ID
 	var claimed []domain.UploadIntent

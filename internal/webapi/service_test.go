@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -100,6 +101,7 @@ func TestSubmitMessagePromotesCommittedUploadAndDeduplicatesCanonicalEvent(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	harness.backend.connections = []ports.ComputeConnectionState{ownerLocalComputeConnection()}
 	second, err := harness.service.SubmitMessage(context.Background(), "tenant-a", "user-a", "session-a", request)
 	if err != nil {
 		t.Fatal(err)
@@ -113,11 +115,43 @@ func TestSubmitMessagePromotesCommittedUploadAndDeduplicatesCanonicalEvent(t *te
 	if len(harness.objects.promotions) != 1 {
 		t.Fatalf("promotion attempts=%d, want retry to return before object work", len(harness.objects.promotions))
 	}
+	if second.Compute.Kind != webcontract.ComputeSubscription || harness.backend.resolveCalls != 1 {
+		t.Fatalf("retry must retain original compute without re-resolving: compute=%+v resolutions=%d", second.Compute, harness.backend.resolveCalls)
+	}
 	for _, promotion := range harness.objects.promotions {
 		prefix := domain.SessionEventObjectPrefix("tenant-a", "session-a", first.EventID)
 		if !strings.HasPrefix(promotion.FinalKey, prefix) || strings.Contains(promotion.FinalKey, "../") {
 			t.Fatalf("final attachment key %q is outside %q", promotion.FinalKey, prefix)
 		}
+	}
+}
+
+func TestSubmitMessageRejectsLocalAttachmentsBeforeClaimOrCanonicalMutation(t *testing.T) {
+	harness := newHarness(t)
+	harness.backend.connections = []ports.ComputeConnectionState{ownerLocalComputeConnection()}
+	uploadID := prepareCommittedUpload(t, harness, []byte("image"), "photo.png", "image/png")
+	before := harness.backend.intents[uploadID]
+
+	_, err := harness.service.SubmitMessage(context.Background(), "tenant-a", "user-a", "session-a", webcontract.CreateMessageRequest{
+		IdempotencyKey: "message-request-1", Text: "Describe this", UploadIDs: []domain.UploadIntentID{uploadID},
+	})
+	if !reflect.DeepEqual(before, harness.backend.intents[uploadID]) || len(harness.objects.promotions) != 0 ||
+		len(harness.backend.commits) != 0 || len(harness.backend.events) != 0 || len(harness.backend.runs) != 0 ||
+		len(harness.blobs.values) != 0 {
+		t.Fatal("local attachment rejection changed upload or canonical state")
+	}
+	if !errors.Is(err, webapi.ErrLocalAttachmentsUnsupported) || !webapi.ExpectedOperationalDenial(err) {
+		t.Fatalf("expected a safe local input denial, got %v", err)
+	}
+}
+
+func ownerLocalComputeConnection() ports.ComputeConnectionState {
+	return ports.ComputeConnectionState{
+		Provider: "local_model", ObservedAt: testNow,
+		LocalCapacityAssociation: &domain.LocalCapacityAssociationV1{
+			Version: 1, Kind: domain.ProviderResourceLocalEndpointV1,
+			TenantID: "tenant-a", OwnerUserID: "user-a", ResourceID: "local-endpoint",
+		},
 	}
 }
 

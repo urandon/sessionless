@@ -47,6 +47,7 @@
     idempotencyKey: string;
     text: string;
     files: SelectedFile[];
+    postedUploadIds?: string[];
   }
 </script>
 
@@ -136,11 +137,15 @@
 
   const runByTrigger = $derived(new Map(runs.map((run) => [run.trigger_event_id, run])));
   const computeReady = $derived(computeAllowsSend(compute));
+  const textOnlyLocal = $derived(compute?.connection?.kind === 'local_development');
+  const localAttachmentMessage =
+    'This local compute connection only accepts text. Remove files before sending.';
   const canSubmit = $derived(
     canWrite &&
       computeReady &&
       !submitting &&
       session?.status === 'active' &&
+      (!textOnlyLocal || selectedFiles.length === 0) &&
       (message.trim().length > 0 || selectedFiles.length > 0),
   );
 
@@ -571,6 +576,10 @@
 
   function chooseFiles(event: Event): void {
     const input = event.currentTarget as HTMLInputElement;
+    if (textOnlyLocal) {
+      input.value = '';
+      return;
+    }
     const chosen = Array.from(input.files ?? []);
     const incoming = chosen.filter((file) => file.size > 0);
     if (incoming.length !== chosen.length) {
@@ -638,13 +647,25 @@
         transferMessage = '';
         return;
       }
-      transferMessage = 'Preparing your message…';
-      const uploadIds: string[] = [];
-      for (const item of activeSubmission.files) {
-        uploadIds.push(await uploadOne(item, generation, signal));
+      if (activeSubmission.postedUploadIds === undefined) {
+        if (result.connection?.kind === 'local_development' && activeSubmission.files.length > 0) {
+          errorMessage = localAttachmentMessage;
+          transferMessage = '';
+          submission = undefined;
+          return;
+        }
+        transferMessage = 'Preparing your message…';
+        const uploadIds: string[] = [];
+        for (const item of activeSubmission.files) {
+          uploadIds.push(await uploadOne(item, generation, signal));
+          requireCurrentAccess(generation, signal);
+        }
         requireCurrentAccess(generation, signal);
+        // A retry can recover a committed message even if its compute connection changed.
+        activeSubmission.postedUploadIds = uploadIds;
       }
       requireCurrentAccess(generation, signal);
+      const uploadIds = activeSubmission.postedUploadIds;
       transferMessage = 'Sending message…';
       const created = await client.createMessage(
         sessionId,
@@ -1144,11 +1165,15 @@
         </ul>
       {/if}
 
-      <p class="composer-hint">Ctrl/⌘ + Enter to send · up to 8 files</p>
+      <p class="composer-hint">
+        Ctrl/⌘ + Enter to send · {textOnlyLocal
+          ? 'local connection accepts text only'
+          : 'up to 8 files'}
+      </p>
       {#if transferMessage}<p class="transfer-status" role="status">{transferMessage}</p>{/if}
       <div class="composer-actions">
         <label
-          class:disabled={!canWrite || submitting || selectedFiles.length >= 8}
+          class:disabled={!canWrite || submitting || textOnlyLocal || selectedFiles.length >= 8}
           class="button file-picker"
         >
           Attach files
@@ -1157,6 +1182,7 @@
             multiple
             disabled={!canWrite ||
               submitting ||
+              textOnlyLocal ||
               selectedFiles.length >= 8 ||
               session?.status !== 'active'}
             onchange={chooseFiles}

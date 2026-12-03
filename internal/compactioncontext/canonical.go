@@ -257,35 +257,13 @@ func (ViewV1) Format(state fmt.State, _ rune) {
 func validEnvelope(record sessioncontext.EventPayload) bool {
 	var uploads []domain.Artifact
 	if record.Event.Kind == domain.SessionEventUserMessage {
-		var envelope struct {
-			Attachments json.RawMessage `json:"attachments"`
-		}
-		if json.Unmarshal(record.Payload, &envelope) != nil {
+		var ok bool
+		uploads, ok = canonicalAttachmentRefs(record.Payload)
+		if !ok {
 			return false
 		}
-		defer clear(envelope.Attachments)
-		if len(envelope.Attachments) != 0 && !bytes.Equal(envelope.Attachments, []byte("null")) {
-			decoder := json.NewDecoder(bytes.NewReader(envelope.Attachments))
-			decoder.DisallowUnknownFields()
-			start, err := decoder.Token()
-			if err != nil || start != json.Delim('[') {
-				return false
-			}
-			for decoder.More() {
-				if len(uploads) == sessionmaterial.MaxAttachmentRefsV1 {
-					return false
-				}
-				var ref domain.Artifact
-				if decoder.Decode(&ref) != nil {
-					return false
-				}
-				ref.Name = fmt.Sprintf("attachment-%02d-%s", len(uploads)+1, ref.Name)
-				uploads = append(uploads, ref)
-			}
-			end, err := decoder.Token()
-			if err != nil || end != json.Delim(']') || decoder.Decode(&struct{}{}) != io.EOF {
-				return false
-			}
+		for i := range uploads {
+			uploads[i].Name = fmt.Sprintf("attachment-%02d-%s", i+1, uploads[i].Name)
 		}
 	}
 	prepared, err := sessionmaterial.PrepareV1(record.Event, record.Payload, uploads)
@@ -294,6 +272,43 @@ func validEnvelope(record sessioncontext.EventPayload) bool {
 	}
 	prepared.Release()
 	return true
+}
+
+// canonicalAttachmentRefs retains the original envelope order and display
+// names. The enclosing event still needs canonical material validation.
+func canonicalAttachmentRefs(body []byte) ([]domain.Artifact, bool) {
+	var envelope struct {
+		Attachments json.RawMessage `json:"attachments"`
+	}
+	if json.Unmarshal(body, &envelope) != nil {
+		return nil, false
+	}
+	defer clear(envelope.Attachments)
+	if len(envelope.Attachments) == 0 || bytes.Equal(envelope.Attachments, []byte("null")) {
+		return nil, true
+	}
+	decoder := json.NewDecoder(bytes.NewReader(envelope.Attachments))
+	decoder.DisallowUnknownFields()
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('[') {
+		return nil, false
+	}
+	var refs []domain.Artifact
+	for decoder.More() {
+		if len(refs) == sessionmaterial.MaxAttachmentRefsV1 {
+			return nil, false
+		}
+		var ref domain.Artifact
+		if decoder.Decode(&ref) != nil {
+			return nil, false
+		}
+		refs = append(refs, ref)
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim(']') || decoder.Decode(&struct{}{}) != io.EOF {
+		return nil, false
+	}
+	return refs, true
 }
 
 // Only correlation fields are interpreted; preserve all original content bytes.

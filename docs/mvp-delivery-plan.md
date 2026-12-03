@@ -113,6 +113,9 @@ The promised text/file/image product flow remains required. #175 must pin an
 eligible profile and any bounded extraction/materialization policy for these
 inputs, prove useful outputs/artifacts, and deny unsupported modalities before
 provider effects. Big Pickle text proof alone is not file/image or full #35 proof.
+The [managed media proposal](design/managed-harness-media.md) separates
+offline input custody, wire encoding and history composition from the live
+profile/browser qualification; it grants no activation authority.
 No arbitrary provider catalog, silent paid fallback or cloud-hosted consumer
 subscription credentials are required.
 

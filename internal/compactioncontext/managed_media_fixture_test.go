@@ -128,6 +128,12 @@ func probeManagedBodyAt(t *testing.T, body []byte, at int) (string, color.NRGBA)
 
 type fixtureMediaBlobs map[string][]byte
 
+type fixtureOperationBodyReader func(context.Context, domain.AttemptOperationScopeV1, string, uint64) ([]byte, error)
+
+func (read fixtureOperationBodyReader) ReadAttemptOperationBody(ctx context.Context, scope domain.AttemptOperationScopeV1, ref string, n uint64) ([]byte, error) {
+	return read(ctx, scope, ref, n)
+}
+
 func (m fixtureMediaBlobs) Put(_ context.Context, t domain.TenantID, k string, r io.Reader) (domain.BlobRef, error) {
 	v, err := io.ReadAll(io.LimitReader(r, 1<<20))
 	if err != nil {
@@ -185,6 +191,22 @@ func TestManagedMediaFixtureModelToolResultContinuationUsesOriginals(t *testing.
 	h := strings.Repeat("c", 64)
 	modelSends := 0
 	var used domain.AttemptOperationDebitV1
+	var proofs []ports.AuthenticatedAttemptOperationObservationV1
+	authenticate := func(r domain.AttemptOperationReservationV1, o domain.AttemptOperationObservationV1) {
+		t.Helper()
+		grant, err := issuer.MintAttemptOperationObservationGrant(r, r.ReservedAt, r.ReservedAt.Add(r.Operation.CleanupDuration))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clear(grant.Authenticator)
+		at = o.ObservedAt
+		proof, err := issuer.AuthenticateAttemptOperationObservation(grant, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { clear(proof.Authenticator) })
+		proofs = append(proofs, proof)
+	}
 	runModel := func() (compactioncontext.ManagedMediaFixtureReceiptV1, domain.AttemptOperationObservationV1) {
 		t.Helper()
 		f, ev, body := freezeMedia(t, originals, req)
@@ -270,11 +292,11 @@ func TestManagedMediaFixtureModelToolResultContinuationUsesOriginals(t *testing.
 		if e != nil {
 			t.Fatal(e)
 		}
-		obs := domain.AttemptOperationObservationV1{Version: 1, OperationDigest: opDigest, ReservationDigest: rDigest, Outcome: domain.AttemptOperationCompletedV1, Reason: domain.AttemptOperationReasonNoneV1, ResponseRef: observed.Ref, ResponseDigest: observed.Digest, ResponseBytes: observed.Bytes, ObservedAt: at.Add(time.Second), Usage: domain.AttemptOperationUsageV1{State: domain.AttemptOperationUsageUnknownV1}}
+		obs := domain.AttemptOperationObservationV1{Version: 1, OperationDigest: opDigest, ReservationDigest: rDigest, Outcome: domain.AttemptOperationCompletedV1, Reason: domain.AttemptOperationReasonNoneV1, ResponseRef: observed.Ref, ResponseDigest: observed.Digest, ResponseBytes: observed.Bytes, ObservedAt: at.Add(time.Millisecond), Usage: domain.AttemptOperationUsageV1{State: domain.AttemptOperationUsageUnknownV1}}
 		if _, e := obs.Digest(); e != nil {
 			t.Fatal(e)
 		}
-		at = obs.ObservedAt
+		authenticate(res, obs)
 		return ev, obs
 	}
 	first, firstOutcome := runModel()
@@ -287,10 +309,13 @@ func TestManagedMediaFixtureModelToolResultContinuationUsesOriginals(t *testing.
 	}
 	// Reserve and persist the synthetic tool result using the same closed
 	// operation and blob shapes before compiling the continuation.
-	rawCall, err := store.ReadAttemptOperationBody(t.Context(), req.Scope, firstOutcome.ResponseRef, firstOutcome.ResponseBytes)
-	if err != nil || mediaSum(rawCall) != firstOutcome.ResponseDigest {
+	state, err := compactioncontext.ReadManagedHistoryFixtureOperationsV1(t.Context(), req.Scope, proofs, issuer, store)
+	if err != nil || len(state) != 1 {
 		t.Fatalf("durable first model response: %v", err)
 	}
+	rawCall := state[0].Response
+	clear(state[0].Request)
+	defer clear(rawCall)
 	var decodedCall struct {
 		ID, Name  string
 		Arguments json.RawMessage
@@ -329,17 +354,24 @@ func TestManagedMediaFixtureModelToolResultContinuationUsesOriginals(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	outcome := domain.AttemptOperationObservationV1{Version: 1, OperationDigest: d, ReservationDigest: rd, Outcome: domain.AttemptOperationCompletedV1, Reason: domain.AttemptOperationReasonNoneV1, ResponseRef: toolRes.Ref, ResponseDigest: toolRes.Digest, ResponseBytes: toolRes.Bytes, ObservedAt: at.Add(time.Second), Usage: domain.AttemptOperationUsageV1{State: domain.AttemptOperationUsageUnknownV1}}
+	outcome := domain.AttemptOperationObservationV1{Version: 1, OperationDigest: d, ReservationDigest: rd, Outcome: domain.AttemptOperationCompletedV1, Reason: domain.AttemptOperationReasonNoneV1, ResponseRef: toolRes.Ref, ResponseDigest: toolRes.Digest, ResponseBytes: toolRes.Bytes, ObservedAt: at.Add(time.Millisecond), Usage: domain.AttemptOperationUsageV1{State: domain.AttemptOperationUsageUnknownV1}}
 	req.Predecessor, err = outcome.Digest()
 	if err != nil {
 		t.Fatal(err)
 	}
-	at = outcome.ObservedAt
+	authenticate(r2, outcome)
 	req.OperationSequence, req.Budget.Spent = 3, used
-	confirmed, err := store.ReadAttemptOperationBody(t.Context(), req.Scope, toolRes.Ref, toolRes.Bytes)
-	if err != nil {
-		t.Fatal(err)
+	steps, err := compactioncontext.ReadManagedHistoryFixtureOperationsV1(t.Context(), req.Scope, proofs, issuer, store)
+	if err != nil || len(steps) != 2 {
+		t.Fatalf("durable model/tool prefix: %v", err)
 	}
+	defer func() {
+		for i := range steps {
+			clear(steps[i].Request)
+			clear(steps[i].Response)
+		}
+	}()
+	confirmed := steps[1].Response
 	req.Messages = append(req.Messages,
 		compactioncontext.ManagedMediaMessageV1{Message: configuredinference.MessageV1{Role: configuredinference.RoleAssistantV1, Call: &call}},
 		compactioncontext.ManagedMediaMessageV1{Message: configuredinference.MessageV1{Role: configuredinference.RoleToolV1, ToolCallID: call.ID, Text: string(confirmed)}},
@@ -351,6 +383,55 @@ func TestManagedMediaFixtureModelToolResultContinuationUsesOriginals(t *testing.
 		used.BodyBytes != first.WireBytes+first.ResultReserve+tool.Debit.BodyBytes+second.WireBytes+second.ResultReserve {
 		t.Fatal("continuation lost original source binding or did not cumulatively charge both model sends")
 	}
+	completed, err := compactioncontext.ReadManagedHistoryFixtureOperationsV1(t.Context(), req.Scope, proofs, issuer, store)
+	if err != nil || len(completed) != 3 {
+		t.Fatalf("durable model/tool/model history: %v", err)
+	}
+	for i := range completed {
+		defer clear(completed[i].Request)
+		defer clear(completed[i].Response)
+	}
+	if completed[2].Reservation.AggregateDebit != used || mediaSum(completed[2].Request) != second.BodyDigest {
+		t.Fatal("completed history lost the exact successor request or cumulative debit")
+	}
+	t.Run("bad-prefix-opens-no-body", func(t *testing.T) {
+		foreign := proofs[2].Clone()
+		defer clear(foreign.Authenticator)
+		foreign.Authenticator[0] ^= 1
+		reads := 0
+		reader := fixtureOperationBodyReader(func(context.Context, domain.AttemptOperationScopeV1, string, uint64) ([]byte, error) {
+			reads++
+			return nil, errors.New("unexpected read")
+		})
+		for _, bad := range [][]ports.AuthenticatedAttemptOperationObservationV1{
+			{proofs[0], proofs[1], foreign}, {proofs[0], proofs[2]}, {proofs[1], proofs[0]},
+		} {
+			if got, err := compactioncontext.ReadManagedHistoryFixtureOperationsV1(t.Context(), req.Scope, bad, issuer, reader); got != nil || !errors.Is(err, compactioncontext.ErrManagedMediaHistory) || reads != 0 {
+				t.Fatalf("invalid proof sequence was accepted or opened bodies: read=%d error=%v", reads, err)
+			}
+		}
+	})
+	t.Run("corrupt-custody-clears-owned-bodies", func(t *testing.T) {
+		var copies [][]byte
+		reader := fixtureOperationBodyReader(func(ctx context.Context, scope domain.AttemptOperationScopeV1, ref string, n uint64) ([]byte, error) {
+			body, err := store.ReadAttemptOperationBody(ctx, scope, ref, n)
+			if err == nil {
+				copies = append(copies, body)
+				if len(copies) == 4 {
+					body[0] ^= 1
+				}
+			}
+			return body, err
+		})
+		if got, err := compactioncontext.ReadManagedHistoryFixtureOperationsV1(t.Context(), req.Scope, proofs, issuer, reader); got != nil || !errors.Is(err, compactioncontext.ErrManagedMediaHistory) || len(copies) != 4 {
+			t.Fatalf("corrupt body was accepted or checked at the wrong read: reads=%d error=%v", len(copies), err)
+		}
+		for _, body := range copies {
+			if !bytes.Equal(body, make([]byte, len(body))) {
+				t.Fatal("failed custody check retained sensitive buffer bytes")
+			}
+		}
+	})
 	req.Budget.AggregateBodyBytes = used.BodyBytes - 1
 	if f, err := compactioncontext.FreezeManagedMediaFixtureV1(originals, req); f != nil || !errors.Is(err, compactioncontext.ErrManagedMediaFit) {
 		t.Fatalf("second model request bypassed cumulative bytes: %v", err)

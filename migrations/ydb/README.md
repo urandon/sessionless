@@ -491,6 +491,21 @@ advance metadata by hand or run destructive down DDL. Disabling local writers
 does not make an old binary safe to read retained local rows; keep exact-arm
 consumers for their original release/retention lifecycle.
 
+## Managed capacity extension
+
+Forward files `00135` and `00136` add only two nullable columns to each
+existing slot or expiry table: `managed_capacity_association String` and
+`managed_capacity_digest Utf8`. A managed row requires a complete managed pair,
+NULL local columns, and the original `managed-v1/<sha256>` address.
+No backfill, new table/index/TTL, default, or destructive down is introduced.
+
+The private bounded storage code is not wired to runtime. Applying the files
+does not enable managed writes. Before any managed row is written, separately
+authorize schema rollout, drain legacy executors, and qualify the complete
+same-transaction current-source, reserve, claim, terminal and queued-expiry
+paths. Neither absent nor ambiguous rows may be silently repaired; use the
+same additive-DDL ambiguity protocol as configured-local capacity.
+
 References:
 
 - https://ydb.tech/docs/en/integrations/migration/goose

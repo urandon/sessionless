@@ -72,6 +72,9 @@ func (g *managedDispatchFixtureGraph) lookup(statement string) (managedHoldAutho
 	if read, ok := g.lookupLease(statement); ok {
 		return read, true
 	}
+	if read, ok := g.lookupManagedEffect(statement); ok {
+		return read, true
+	}
 	for _, read := range []struct {
 		query, key, id string
 	}{
@@ -156,6 +159,8 @@ func (g *managedDispatchFixtureGraph) write(statement string, v []driver.Value) 
 			return nil, errManagedStorageFixture
 		}
 		pending["counters"] = append([]driver.Value(nil), v[:3]...)
+	case ownedAttemptEffectParentInsertSQL, ownedAttemptPreparationBurnUpdateSQL, ownedOperationAccountingWriteSQL:
+		return g.writeManagedEffect(statement, v)
 	default:
 		switch {
 		case strings.HasPrefix(statement, "UPSERT INTO run_explanation_heads_v1") && len(v) == 4 && v[0] == string(run.TenantID) && v[1] == string(run.ID):

@@ -51,8 +51,7 @@ func (store *Store) startPublishedManagedWorkerJobV2(ctx context.Context, envelo
 	})
 }
 
-func (store *Store) commitManagedWorkerStartV2(ctx context.Context, q *ownedAuthorityQuery, checked checkedManagedWorkerV2, lease domain.Lease) error {
-	run, attempt := checked.job.Run, checked.job.Attempt
+func validateManagedWorkerStartProjectionsV2(ctx context.Context, q *ownedAuthorityQuery, run domain.Run, attempt domain.Attempt) error {
 	var indexedEvent, indexedStatus string
 	if err := q.scanMetadata(ctx, managedDispatchRunIndexSQL, []any{run.TenantID, run.SessionID, run.CreatedAt, run.ID}, &indexedEvent, &indexedStatus); err != nil ||
 		indexedEvent != string(run.TriggerEventID) || indexedStatus != string(run.Status) {
@@ -63,6 +62,14 @@ func (store *Store) commitManagedWorkerStartV2(ctx context.Context, q *ownedAuth
 	if err := q.scanMetadata(ctx, managedWorkerStartAttemptProjectionSQL, []any{run.TenantID, attempt.ID}, &indexedRun, &attemptStatus, &worker, &updated); err != nil ||
 		indexedRun != string(run.ID) || attemptStatus != string(attempt.Status) || worker != attempt.WorkerID || !quotaStorageTimestampEqual(attempt.UpdatedAt, updated) {
 		return q.budget.deny()
+	}
+	return nil
+}
+
+func (store *Store) commitManagedWorkerStartV2(ctx context.Context, q *ownedAuthorityQuery, checked checkedManagedWorkerV2, lease domain.Lease) error {
+	run, attempt := checked.job.Run, checked.job.Attempt
+	if err := validateManagedWorkerStartProjectionsV2(ctx, q, run, attempt); err != nil {
+		return err
 	}
 	if run.Status == domain.RunRunning {
 		if !managedWorkerStartedWithinLeaseV2(run, attempt, lease) {

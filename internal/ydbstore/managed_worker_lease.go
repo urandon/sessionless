@@ -70,25 +70,37 @@ func (store *Store) claimPublishedManagedWorkerLeaseV2(ctx context.Context, enve
 type checkedManagedWorkerV2 struct {
 	job           ports.WorkerJobState
 	source        domain.AttemptExecutionSourceV1
+	final         domain.AttemptExecutionAdmissionV1
 	published     bool
 	queue, active uint32
 }
 
 func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *ownedAuthorityQuery, verifier *managedsource.VerifierV1,
 	envelope queuecontract.Envelope, claim LeaseClaim) (checkedManagedWorkerV2, error) {
+	loaded, err := loadOwnedWorkerJob(ctx, q, claim.TenantID, claim.RunID, claim.AttemptID)
+	if err != nil || queuecontract.DispatchMessageID(loaded.Job.ManagedDispatchOutboxID) != envelope.MessageID ||
+		(loaded.Run.Status == domain.RunRunning && loaded.Attempt.WorkerID != claim.WorkerID) {
+		return checkedManagedWorkerV2{}, q.budget.deny()
+	}
+	return store.checkManagedWorkerCurrentStateV2(ctx, q, verifier, loaded)
+}
+
+// loaded comes from the same bounded canonical point reads, never from a
+// caller. Queue receipt validation is only done at the transport edge; effect
+// operations rejoin the exact durable publication rather than invent a receipt.
+func (store *Store) checkManagedWorkerCurrentStateV2(ctx context.Context, q *ownedAuthorityQuery, verifier *managedsource.VerifierV1,
+	loaded ports.WorkerJobState) (checkedManagedWorkerV2, error) {
 	deny := func() (checkedManagedWorkerV2, error) {
 		return checkedManagedWorkerV2{}, q.budget.deny()
 	}
-	loaded, err := loadOwnedWorkerJob(ctx, q, claim.TenantID, claim.RunID, claim.AttemptID)
 	queued := loaded.Run.Status == domain.RunQueued && loaded.Run.StartedAt == nil && loaded.Attempt.Status == domain.AttemptCreated && loaded.Attempt.WorkerID == ""
 	started := loaded.Run.Status == domain.RunRunning && loaded.Run.StartedAt != nil &&
-		loaded.Attempt.Status == domain.AttemptRunning && loaded.Attempt.WorkerID == claim.WorkerID
-	if err != nil || (!queued && !started) || loaded.Run.CancellationRequestedAt != nil || loaded.Run.ManagedCapacityAssociation == nil ||
-		loaded.Attempt.UpdatedAt.After(q.at) || loaded.Job.CreatedAt.After(q.at) ||
-		queuecontract.DispatchMessageID(loaded.Job.ManagedDispatchOutboxID) != envelope.MessageID {
+		loaded.Attempt.Status == domain.AttemptRunning && loaded.Attempt.WorkerID != ""
+	if (!queued && !started) || loaded.Run.CancellationRequestedAt != nil || loaded.Run.ManagedCapacityAssociation == nil ||
+		loaded.Attempt.UpdatedAt.After(q.at) || loaded.Job.CreatedAt.After(q.at) {
 		return deny()
 	}
-	tx := q.canonicalState(store, claim.TenantID)
+	tx := q.canonicalState(store, loaded.Run.TenantID)
 	physical, found, err := readQuotaReservationStorageV1(ctx, tx, loaded.Run, loaded.Job.ReservationID)
 	if err != nil || !found || !reflect.DeepEqual(physical, loaded.Reservation) || !physical.ExpiresAt.After(q.at) {
 		return deny()
@@ -97,7 +109,7 @@ func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *owne
 	if err != nil {
 		return deny()
 	}
-	outbox, err := readManagedDispatchAckOutboxV2(ctx, q, claim.TenantID, loaded.Job.ManagedDispatchOutboxID)
+	outbox, err := readManagedDispatchAckOutboxV2(ctx, q, loaded.Run.TenantID, loaded.Job.ManagedDispatchOutboxID)
 	if err != nil || outbox.ValidateForAttempt(loaded.Run, loaded.Attempt) != nil || !managedDispatchContextMatches(outbox.ContextWindow, loaded.Job.ContextWindow) ||
 		!reflect.DeepEqual(loaded.Job, managedDispatchWorkerJobV2(loaded.Run, outbox, ports.DispatchAdmissionRequest{ReservationID: physical.ID, Limits: loaded.Job.Limits}, loaded.Job.ContextWindow, physical.HeldAt)) {
 		return deny()
@@ -114,7 +126,7 @@ func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *owne
 		return deny()
 	}
 	var indexed string
-	if err := q.scanMetadata(ctx, managedDispatchFinalIndexSQL, []any{claim.TenantID, loaded.Run.SessionID, claim.AttemptID}, &indexed); err != nil || indexed != string(claim.RunID) {
+	if err := q.scanMetadata(ctx, managedDispatchFinalIndexSQL, []any{loaded.Run.TenantID, loaded.Run.SessionID, loaded.Attempt.ID}, &indexed); err != nil || indexed != string(loaded.Run.ID) {
 		return deny()
 	}
 	slot, found, err := hold.readSlot(ctx)
@@ -124,7 +136,7 @@ func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *owne
 	if found, err := hold.readExpiry(ctx); err != nil || !found {
 		return deny()
 	}
-	queue, active, found, err := readManagedDispatchCountersV2(ctx, q, claim.TenantID)
+	queue, active, found, err := readManagedDispatchCountersV2(ctx, q, loaded.Run.TenantID)
 	if err != nil || !found || (queued && queue == 0) || (started && active == 0) {
 		return deny()
 	}
@@ -132,7 +144,7 @@ func (store *Store) checkManagedWorkerPublicationV2(ctx context.Context, q *owne
 	if err != nil || ready != (outbox.Status == domain.DispatchPending) || (started && outbox.Status != domain.DispatchPublished) {
 		return deny()
 	}
-	return checkedManagedWorkerV2{job: loaded, source: source, published: outbox.Status == domain.DispatchPublished, queue: queue, active: active}, nil
+	return checkedManagedWorkerV2{job: loaded, source: source, final: final.Clone(), published: outbox.Status == domain.DispatchPublished, queue: queue, active: active}, nil
 }
 
 func (store *Store) commitManagedFirstWorkerLeaseV2(ctx context.Context, q *ownedAuthorityQuery, loaded ports.WorkerJobState,

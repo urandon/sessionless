@@ -29,6 +29,10 @@ const ownedAttemptEffectParentSQL = `SELECT
  COALESCE(SUBSTRING(CAST(owned_digest AS String),0,65),CAST('' AS String))
  FROM attempt_effect_reservations WHERE tenant_id=$1 AND attempt_id=$2 AND kind=$3`
 
+const ownedAttemptEffectParentInsertSQL = `INSERT INTO attempt_effect_reservations
+ (tenant_id,attempt_id,kind,run_id,lease_id,fence_token,physical_invocation_claim_id,effect_sequence,invocation_authority_digest,reserved_at,owned_record,owned_digest)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`
+
 const ownedAttemptEffectLeaseSQL = `SELECT
  SUBSTRING(CAST(h.tenant_id AS String),0,161), SUBSTRING(CAST(h.run_id AS String),0,161),
  SUBSTRING(CAST(h.lease_id AS String),0,161), SUBSTRING(CAST(h.attempt_id AS String),0,161),
@@ -103,9 +107,7 @@ func (store *Store) reserveBoundedOwnedAttemptEffect(ctx context.Context, reques
 		}
 		r := value.Reservation
 		writeAttempted = true
-		_, err = q.ExecContext(ctx, `INSERT INTO attempt_effect_reservations
- (tenant_id,attempt_id,kind,run_id,lease_id,fence_token,physical_invocation_claim_id,effect_sequence,invocation_authority_digest,reserved_at,owned_record,owned_digest)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, r.TenantID, r.AttemptID, r.Kind, r.RunID, r.LeaseID, r.FenceToken, r.PhysicalInvocationClaimID, r.EffectSequence, r.InvocationAuthorityDigest, r.ReservedAt, string(raw), digest)
+		_, err = q.ExecContext(ctx, ownedAttemptEffectParentInsertSQL, r.TenantID, r.AttemptID, r.Kind, r.RunID, r.LeaseID, r.FenceToken, r.PhysicalInvocationClaimID, r.EffectSequence, r.InvocationAuthorityDigest, r.ReservedAt, string(raw), digest)
 		if err != nil {
 			return err
 		}
@@ -209,6 +211,9 @@ func (store *Store) currentOwnedAttemptEffectAuthority(ctx context.Context, q *o
 	if err != nil || loaded.Job.HarnessBinding.Profile != domain.HarnessExecutionOwnedAgentV2 || loaded.Job.HarnessBinding.AgentLoopPolicy == nil || loaded.Job.SubstrateBinding == nil || loaded.Job.AdmissionCostCeiling == nil || loaded.Job.ExecutionPlacementV2.Kind != domain.ExecutionPlacementManaged {
 		return deny()
 	}
+	if loaded.Run.ManagedCapacityAssociation != nil {
+		return store.currentManagedAttemptEffectAuthorityV2(ctx, q, request, loaded)
+	}
 	job := loaded.Job
 	// Closed preparation classes only. A local tuple is not approval: the
 	// original authenticated source, Final, installed profile/funding heads,
@@ -247,12 +252,21 @@ func (store *Store) currentOwnedAttemptEffectAuthority(ctx context.Context, q *o
 	if err != nil || validateCurrentServerlessLease(loaded, lease, request, q.at) != nil || loaded.Reservation.Status != domain.ReservationHeld || !loaded.Reservation.ExpiresAt.After(q.at) || loaded.Reservation.UpdatedAt.After(q.at) {
 		return deny()
 	}
+	return buildOwnedAttemptInvocationAuthorityV1(q, loaded, lease, *final)
+}
+
+func buildOwnedAttemptInvocationAuthorityV1(q *ownedAuthorityQuery, loaded ports.WorkerJobState, lease domain.Lease,
+	final domain.AttemptExecutionAdmissionV1) (domain.ServerlessInvocationAuthorityV1, domain.AttemptExecutionAdmissionV1, error) {
+	deny := func() (domain.ServerlessInvocationAuthorityV1, domain.AttemptExecutionAdmissionV1, error) {
+		return domain.ServerlessInvocationAuthorityV1{}, domain.AttemptExecutionAdmissionV1{}, q.budget.deny()
+	}
+	job := loaded.Job
 	contextDigest, inputDigest, err := domain.ServerlessWorkerJobDigestsV1(job, loaded.InputManifest)
 	if err != nil {
 		return deny()
 	}
 	deadline := lease.AcquiredAt.Add(job.SubstrateBinding.Limits.InvocationTimeout)
-	for _, limit := range []time.Time{lease.ExpiresAt, loaded.Reservation.ExpiresAt, source.ExpiresAt, lease.AcquiredAt.Add(job.HarnessBinding.AgentLoopPolicy.Limits.MaxActiveDuration), lease.AcquiredAt.Add(job.Limits.MaxRuntime)} {
+	for _, limit := range []time.Time{lease.ExpiresAt, loaded.Reservation.ExpiresAt, final.Source.ExpiresAt, lease.AcquiredAt.Add(job.HarnessBinding.AgentLoopPolicy.Limits.MaxActiveDuration), lease.AcquiredAt.Add(job.Limits.MaxRuntime)} {
 		if limit.Before(deadline) {
 			deadline = limit
 		}

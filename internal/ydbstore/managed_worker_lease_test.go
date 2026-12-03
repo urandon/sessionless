@@ -301,4 +301,6 @@ func assertManagedWorkerStartsOnce(t *testing.T, f *managedHoldSQLFixture, store
 			}
 		})
 	}
+	g.rows = cloneLocalInstallationRows(state)
+	assertManagedWorkerEffectFenced(t, f, store, lease)
 }

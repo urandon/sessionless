@@ -406,21 +406,26 @@ func DecodeAttemptExecutionAdmissionV1(raw []byte) (AttemptExecutionAdmissionV1,
 // exclude owned source bytes; owned execution requires the one original strict
 // producer record. This is structural correlation, not source authentication.
 func ValidateOwnedExecutionSourceRecord(record string, scope AttemptExecutionSourceScopeV1, placement ExecutionPlacementV2, binding HarnessBindingV2, substrate *SubstrateBindingV1, cost *AdmissionCostCeilingV2) error {
+	_, err := checkedOwnedExecutionSource(record, scope, placement, binding, substrate, cost)
+	return err
+}
+
+func checkedOwnedExecutionSource(record string, scope AttemptExecutionSourceScopeV1, placement ExecutionPlacementV2, binding HarnessBindingV2, substrate *SubstrateBindingV1, cost *AdmissionCostCeilingV2) (AttemptExecutionSourceV1, error) {
 	if binding.Profile != HarnessExecutionOwnedAgentV2 {
 		if record != "" {
-			return ValidationError{Field: "owned_execution_source", Reason: "must be absent for non-owned execution"}
+			return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "must be absent for non-owned execution"}
 		}
-		return nil
+		return AttemptExecutionSourceV1{}, nil
 	}
 	if substrate == nil || cost == nil {
-		return ValidationError{Field: "owned_execution_source", Reason: "requires exact managed execution projection"}
+		return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "requires exact managed execution projection"}
 	}
 	if len(record) > OwnedExecutionSourceProducerMaxBytesV1 {
-		return ValidationError{Field: "owned_execution_source", Reason: "must leave bounded room for its final admission attachment"}
+		return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "must leave bounded room for its final admission attachment"}
 	}
 	source, err := DecodeAttemptExecutionSourceV1([]byte(record))
 	if err != nil || source.Scope != scope || source.ValidateForExecution(placement, binding, *substrate, *cost) != nil {
-		return ValidationError{Field: "owned_execution_source", Reason: "must preserve original canonical scope and execution projection"}
+		return AttemptExecutionSourceV1{}, ValidationError{Field: "owned_execution_source", Reason: "must preserve original canonical scope and execution projection"}
 	}
-	return nil
+	return source, nil
 }

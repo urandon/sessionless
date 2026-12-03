@@ -313,6 +313,11 @@ func (tx *stateTx) FindRunByIdempotencyKey(
 }
 
 func (tx *stateTx) PutRun(ctx context.Context, run domain.Run) error {
+	// The managed projection is readable but not writable through the
+	// legacy transactions. Its dedicated bounded admission is not composed.
+	if run.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	if err := tx.validateTenant(run.TenantID); err != nil {
 		return err
 	}
@@ -360,6 +365,7 @@ func (tx *stateTx) PutRun(ctx context.Context, run domain.Run) error {
 		stored.TriggerEventID != run.TriggerEventID ||
 		stored.SubscriptionConnectionID != run.SubscriptionConnectionID ||
 		!equalLocalCapacityV1(stored.LocalCapacityAssociation, run.LocalCapacityAssociation) ||
+		stored.ManagedCapacityAssociation != nil ||
 		stored.IdempotencyKey != run.IdempotencyKey ||
 		!stored.CreatedAt.Equal(run.CreatedAt)) {
 		return domain.ValidationError{Field: "run", Reason: "immutable identity fields cannot change"}
@@ -556,6 +562,9 @@ func (tx *stateTx) PutQuotaReservation(
 	ctx context.Context,
 	reservation domain.QuotaReservation,
 ) error {
+	if reservation.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	run, err := tx.owningRun(ctx, reservation.TenantID, reservation.RunID)
 	if err != nil {
 		return err
@@ -654,6 +663,9 @@ func (tx *stateTx) AppendUsageObservation(
 	ctx context.Context,
 	observation domain.UsageObservation,
 ) error {
+	if observation.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	attempt, run, err := tx.owningAttempt(
 		ctx, observation.TenantID, observation.RunID, observation.AttemptID,
 	)
@@ -722,6 +734,9 @@ func (tx *stateTx) PutArtifactManifest(
 }
 
 func (tx *stateTx) PutWorkerJob(ctx context.Context, job domain.WorkerJob) error {
+	if job.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	run, err := tx.owningRun(ctx, job.TenantID, job.RunID)
 	if err != nil {
 		return err
@@ -790,6 +805,9 @@ func (tx *stateTx) PutDispatchOutbox(
 	ctx context.Context,
 	outbox domain.DispatchOutbox,
 ) error {
+	if outbox.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	attempt, run, err := tx.owningAttempt(ctx, outbox.TenantID, outbox.RunID, outbox.AttemptID)
 	if err != nil {
 		return err

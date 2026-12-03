@@ -24,22 +24,23 @@ func CanTransitionDispatch(from, to DispatchStatus) bool {
 }
 
 type DispatchOutbox struct {
-	ID                       DispatchOutboxID            `json:"id"`
-	TenantID                 TenantID                    `json:"tenant_id"`
-	RunID                    RunID                       `json:"run_id"`
-	AttemptID                AttemptID                   `json:"attempt_id"`
-	InputManifestID          ArtifactManifestID          `json:"input_manifest_id"`
-	ContextSnapshot          BlobRef                     `json:"context_snapshot"`
-	ContextWindow            *SessionContextWindow       `json:"context_window,omitempty"`
-	WorkspaceSnapshot        *BlobRef                    `json:"workspace_snapshot,omitempty"`
-	SkillBundle              *BlobRef                    `json:"skill_bundle,omitempty"`
-	AllowedMCPServers        []string                    `json:"allowed_mcp_servers,omitempty"`
-	CredentialOwnerUserID    UserID                      `json:"credential_owner_user_id,omitempty"`
-	ExecutionPlacementV2     ExecutionPlacementV2        `json:"execution_placement"`
-	HarnessBinding           HarnessBindingV2            `json:"harness_binding"`
-	SubstrateBinding         *SubstrateBindingV1         `json:"substrate_binding,omitempty"`
-	AdmissionCostCeiling     *AdmissionCostCeilingV2     `json:"admission_cost_ceiling,omitempty"`
-	LocalCapacityAssociation *LocalCapacityAssociationV1 `json:"local_capacity_association,omitempty"`
+	ID                         DispatchOutboxID              `json:"id"`
+	TenantID                   TenantID                      `json:"tenant_id"`
+	RunID                      RunID                         `json:"run_id"`
+	AttemptID                  AttemptID                     `json:"attempt_id"`
+	InputManifestID            ArtifactManifestID            `json:"input_manifest_id"`
+	ContextSnapshot            BlobRef                       `json:"context_snapshot"`
+	ContextWindow              *SessionContextWindow         `json:"context_window,omitempty"`
+	WorkspaceSnapshot          *BlobRef                      `json:"workspace_snapshot,omitempty"`
+	SkillBundle                *BlobRef                      `json:"skill_bundle,omitempty"`
+	AllowedMCPServers          []string                      `json:"allowed_mcp_servers,omitempty"`
+	CredentialOwnerUserID      UserID                        `json:"credential_owner_user_id,omitempty"`
+	ExecutionPlacementV2       ExecutionPlacementV2          `json:"execution_placement"`
+	HarnessBinding             HarnessBindingV2              `json:"harness_binding"`
+	SubstrateBinding           *SubstrateBindingV1           `json:"substrate_binding,omitempty"`
+	AdmissionCostCeiling       *AdmissionCostCeilingV2       `json:"admission_cost_ceiling,omitempty"`
+	LocalCapacityAssociation   *LocalCapacityAssociationV1   `json:"local_capacity_association,omitempty"`
+	ManagedCapacityAssociation *ManagedCapacityAssociationV1 `json:"managed_capacity_association,omitempty"`
 	// Strict producer bytes preserve exact integers inside this JSON projection.
 	// Original intent is not final admission or source authentication.
 	OwnedExecutionSourceRecord string               `json:"owned_execution_source_record,omitempty"`
@@ -56,6 +57,7 @@ type DispatchOutbox struct {
 }
 
 func (outbox DispatchOutbox) Clone() DispatchOutbox {
+	outbox.ManagedCapacityAssociation = cloneManagedCapacity(outbox.ManagedCapacityAssociation)
 	if outbox.LocalCapacityAssociation != nil {
 		value := *outbox.LocalCapacityAssociation
 		outbox.LocalCapacityAssociation = &value
@@ -145,13 +147,9 @@ func (outbox DispatchOutbox) ValidateForAttempt(run Run, attempt Attempt) error 
 	if err := outbox.HarnessBinding.ValidateAdmissionCostCeiling(outbox.AdmissionCostCeiling); err != nil {
 		return err
 	}
-	if err := ValidateOwnedExecutionSourceRecord(outbox.OwnedExecutionSourceRecord,
+	if err := validateExecutionCapacityProjection(run, outbox.LocalCapacityAssociation, outbox.ManagedCapacityAssociation, outbox.OwnedExecutionSourceRecord,
 		AttemptExecutionSourceScopeV1{TenantID: outbox.TenantID, SessionID: run.SessionID, OwnerUserID: outbox.CredentialOwnerUserID, RunID: outbox.RunID, AttemptID: outbox.AttemptID},
 		outbox.ExecutionPlacementV2, outbox.HarnessBinding, outbox.SubstrateBinding, outbox.AdmissionCostCeiling); err != nil {
-		return err
-	}
-	if err := validateLocalCapacityProjection(run, outbox.LocalCapacityAssociation, outbox.CredentialOwnerUserID,
-		outbox.ExecutionPlacementV2, outbox.HarnessBinding, outbox.SubstrateBinding, outbox.AdmissionCostCeiling, outbox.OwnedExecutionSourceRecord); err != nil {
 		return err
 	}
 	if outbox.Origin == nil && outbox.DeliveryChat.ChatID == 0 {

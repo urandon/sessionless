@@ -967,6 +967,9 @@ func writeSchedulerSlot(
 	tx *stateTx,
 	slot domain.SubscriptionSchedulerSlot,
 ) error {
+	if slot.ManagedCapacityAssociation != nil {
+		return domain.ErrMembershipDenied
+	}
 	if err := slot.Validate(); err != nil {
 		return err
 	}

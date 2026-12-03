@@ -64,19 +64,24 @@ func (a ManagedCapacityAssociationV1) Validate() error {
 // attempt scope supplied by the caller. It neither authenticates the
 // installed source nor checks its current state.
 func (a ManagedCapacityAssociationV1) ValidateForOwnedSource(record string, scope AttemptExecutionSourceScopeV1, placement ExecutionPlacementV2, binding HarnessBindingV2, substrate *SubstrateBindingV1, cost *AdmissionCostCeilingV2) error {
+	source, err := checkedOwnedExecutionSource(record, scope, placement, binding, substrate, cost)
+	if err != nil {
+		return err
+	}
+	return a.validateForCheckedSource(source, scope, binding, substrate)
+}
+
+func (a ManagedCapacityAssociationV1) validateForCheckedSource(source AttemptExecutionSourceV1, scope AttemptExecutionSourceScopeV1, binding HarnessBindingV2, substrate *SubstrateBindingV1) error {
 	deny := ValidationError{Field: "managed_capacity_association.source", Reason: "requires the original managed owned source, scope and resource"}
 	if a.Validate() != nil || scope.Validate() != nil ||
 		a.TenantID != scope.TenantID || a.OwnerUserID != scope.OwnerUserID ||
-		binding.Profile != HarnessExecutionOwnedAgentV2 || placement.Kind != ExecutionPlacementManaged || !isManagedCapacityBackendV1(binding.Backend) ||
+		binding.Profile != HarnessExecutionOwnedAgentV2 || !isManagedCapacityBackendV1(binding.Backend) ||
 		binding.Resource.Kind != a.ResourceKind || binding.Resource.ResourceID != a.ResourceID ||
 		binding.Resource.OwnerUserID != a.OwnerUserID || binding.Resource.CredentialMode != ProviderCredentialInvocationV1 ||
-		substrate == nil || !isManagedCapacitySubstrateV1(substrate.Kind) || cost == nil ||
-		len(record) > OwnedExecutionSourceProducerMaxBytesV1 {
+		substrate == nil || !isManagedCapacitySubstrateV1(substrate.Kind) {
 		return deny
 	}
-	source, err := DecodeAttemptExecutionSourceV1([]byte(record))
-	if err != nil || source.Scope != scope || source.ValidateForExecution(placement, binding, *substrate, *cost) != nil ||
-		source.Profile.Locator.Profile != AgentLoopOwnedPublicV1 ||
+	if source.Profile.Locator.Profile != AgentLoopOwnedPublicV1 ||
 		source.Profile.Locator.ResourceKind != a.ResourceKind || source.Profile.Locator.ResourceID != a.ResourceID {
 		return deny
 	}
@@ -86,6 +91,44 @@ func (a ManagedCapacityAssociationV1) ValidateForOwnedSource(record string, scop
 		}
 	}
 	return nil
+}
+
+// validateExecutionCapacityProjection correlates immutable DATA; callers
+// still authenticate the original Source and enforce all current Store gates.
+func validateExecutionCapacityProjection(run Run, local *LocalCapacityAssociationV1, managed *ManagedCapacityAssociationV1, record string,
+	scope AttemptExecutionSourceScopeV1, placement ExecutionPlacementV2, binding HarnessBindingV2, substrate *SubstrateBindingV1, cost *AdmissionCostCeilingV2) error {
+	source, err := checkedOwnedExecutionSource(record, scope, placement, binding, substrate, cost)
+	if err != nil {
+		return err
+	}
+	denied := ValidationError{Field: "managed_capacity_association.projection", Reason: "must preserve the owning Run and original managed source"}
+	if !equalManagedCapacity(managed, run.ManagedCapacityAssociation) {
+		return denied
+	}
+	if managed != nil {
+		if local != nil || run.SubscriptionConnectionID != "" || source.ManagedFundingReceipt == "" {
+			return denied
+		}
+		return managed.validateForCheckedSource(source, scope, binding, substrate)
+	}
+	for _, row := range source.Spending {
+		if row.SourceKind == AttemptSpendingManagedSourceV1 {
+			return denied // Never fall back to subscription identity.
+		}
+	}
+	return validateLocalCapacityProjection(run, local, scope.OwnerUserID, placement, binding, substrate, cost, record)
+}
+
+func cloneManagedCapacity(value *ManagedCapacityAssociationV1) *ManagedCapacityAssociationV1 {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
+}
+
+func equalManagedCapacity(a, b *ManagedCapacityAssociationV1) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
 func EncodeManagedCapacityAssociationV1(a ManagedCapacityAssociationV1) ([]byte, error) {

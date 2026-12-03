@@ -409,6 +409,8 @@ func terminalJSONMember(shape, key string) string {
 			return "terminal_failure"
 		case "local_capacity_association":
 			return "local_capacity"
+		case "managed_capacity_association":
+			return "managed_capacity"
 		}
 	case "terminal_failure":
 		switch key {
